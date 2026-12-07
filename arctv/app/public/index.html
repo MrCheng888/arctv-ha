@@ -254,12 +254,14 @@ input[readonly] { opacity: .6; }
     <img id="doorImg" class="hidden" alt="Снимок с камеры" style="max-width:480px;margin-top:10px;border-radius:6px">
     <details style="margin-top:16px">
       <summary style="cursor:pointer;font-weight:600">Информация: что настроено в Home Assistant</summary>
-      <div class="hint" style="margin-top:8px">Всё ниже уже внесено в HA 12.11.2026; хранится здесь на случай переустановки. 1) Команда для сервера — пакет <code>/config/includes/packages/arctv.yaml</code> (ключ в адресе — свой у этого сервера, не показывайте его посторонним):</div>
+      <div class="hint" style="margin-top:8px">Всё ниже уже внесено в HA; хранится здесь на случай переустановки. 1) Команда для сервера — пакет <code>/config/includes/packages/arctv.yaml</code>; адрес с ключом — не в нём, а в <code>/config/secrets.yaml</code> (с 07.12.2026: конфигурация HA выгружается на GitHub, <code>secrets.yaml</code> — никогда):</div>
       <textarea id="doorYaml1" rows="8" readonly></textarea>
+      <div class="hint">Строка для <code>/config/secrets.yaml</code> (ключ — свой у этого сервера, не показывайте его посторонним и не пишите его в другие файлы HA):</div>
+      <textarea id="doorYamlS" rows="2" readonly></textarea>
       <div class="hint">2) В автоматизации «Домофон Entrance», ветка звонка в дверь, после запуска таймера — действие:</div>
       <textarea id="doorYaml2" rows="5" readonly></textarea>
-      <div class="hint">3) Автоматизация «ArcTV — конец вызова» (таймер вернулся в idle — окна закрываются):</div>
-      <textarea id="doorYaml3" rows="13" readonly></textarea>
+      <div class="hint">3) Там же, в «Домофон Entrance»: триггер «таймер вызова вернулся в idle» и ветка с действием (окна на телевизорах закрываются):</div>
+      <textarea id="doorYaml3" rows="15" readonly></textarea>
     </details>
     </div>
   </section>
@@ -1116,9 +1118,10 @@ function doorRender() {
     (st.active && st.frameErr ? ' · камера: <span class="warn">' + esc(st.frameErr) + '</span>' : '') +
     ' · телевизоров на связи: ' + (st.tvs || 0);
   var host = st.host || '9a2b6b82-arctv', url = 'http://' + host + ':8090/doorbell?key=' + (st.key || '');
-  $('doorYaml1').value = '# ArcTV (домофон на телевизорах): сигнал о звонке и конце вызова на сервер ArcTV\narctv:\n  rest_command:\n    arctv_doorbell:\n      url: "' + url + '"\n      method: POST\n      content_type: "application/json"\n      timeout: 5\n      payload: >-\n        {"event":"{{ event }}","door":"entrance","reason":"{{ reason | default(\'\') }}"}';
+  $('doorYaml1').value = '# ArcTV (домофон на телевизорах): сигнал о звонке и конце вызова на сервер ArcTV\narctv:\n  rest_command:\n    arctv_doorbell:\n      url: !secret arctv_doorbell_url\n      method: POST\n      content_type: "application/json"\n      timeout: 5\n      payload: >-\n        {"event":"{{ event }}","door":"entrance","reason":"{{ reason | default(\'\') }}"}';
   $('doorYaml2').value = '- alias: "ArcTV: показать окно домофона на телевизорах"\n  action: rest_command.arctv_doorbell\n  data:\n    event: ring\n  continue_on_error: true';
-  $('doorYaml3').value = 'alias: ArcTV — конец вызова\ntriggers:\n  - trigger: state\n    entity_id: ' + (d.timer || 'timer.vyzov_v_dver') + '\n    to: idle\nactions:\n  - action: rest_command.arctv_doorbell\n    data:\n      event: end\n      reason: timeout\n    continue_on_error: true\nmode: queued';
+  $('doorYamlS').value = '# ArcTV doorbell URL with key (used in includes/packages/arctv.yaml)\narctv_doorbell_url: "' + url + '"';
+  $('doorYaml3').value = '# триггер:\n- trigger: state\n  entity_id: ' + (d.timer || 'timer.vyzov_v_dver') + '\n  to: idle\n  id: call_timer_end\n# ветка choose:\n- conditions:\n    - condition: trigger\n      id: call_timer_end\n  sequence:\n    - alias: "ArcTV: конец вызова на телевизорах"\n      action: rest_command.arctv_doorbell\n      data:\n        event: end\n        reason: timeout\n      continue_on_error: true';
 }
 function doorLoad() {
   return Promise.all([api('GET', '/api/settings'), api('GET', '/api/door/status')]).then(function (r) {
