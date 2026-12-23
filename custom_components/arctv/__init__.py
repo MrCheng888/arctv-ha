@@ -14,7 +14,7 @@ from .watch import WatchLog
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.MEDIA_PLAYER, Platform.SENSOR, Platform.BINARY_SENSOR, Platform.NOTIFY]
+PLATFORMS = [Platform.MEDIA_PLAYER, Platform.SENSOR, Platform.BINARY_SENSOR, Platform.NOTIFY, Platform.BUTTON]
 
 type ArcTVConfigEntry = ConfigEntry[ArcTVCoordinator]
 

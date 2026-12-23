@@ -94,6 +94,20 @@
       "notify_all": {
         "name": "Notification to all TVs"
       }
+    },
+    "button": {
+      "ch_next": {
+        "name": "Next channel"
+      },
+      "ch_prev": {
+        "name": "Previous channel"
+      },
+      "to_live": {
+        "name": "Back to live"
+      },
+      "to_menu": {
+        "name": "To menu"
+      }
     }
   },
   "services": {

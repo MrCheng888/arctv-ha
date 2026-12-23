@@ -26,6 +26,7 @@ OBJ = {
     "version": "server_version", "nas_version": "nas_version", "playlist_updated": "playlist_updated",
     "epg_updated": "program_guide_updated", "channels": "channels", "nas_sync": "last_sync_to_nas",
     "update_problem": "update_error", "nas_online": "nas_online", "notify_all": "notification_to_all_tvs",
+    "ch_next": "next_channel", "ch_prev": "previous_channel", "to_live": "to_live", "to_menu": "to_menu",
 }
 
 
@@ -105,3 +106,15 @@ def add_tvs_when_new(entry, coordinator: ArcTVCoordinator, async_add_entities, m
 
     _check()
     entry.async_on_unload(coordinator.async_add_listener(_check_all))
+
+
+async def send_command(coordinator: ArcTVCoordinator, dev: str, cmd: str, **args: Any) -> None:
+    """Команда телевизору (1.1.1); ошибка — понятным текстом в HA."""
+    from homeassistant.exceptions import HomeAssistantError
+    from .coordinator import ArcTVError
+    try:
+        await coordinator.api.command(dev, cmd, **args)
+    except ArcTVError as err:
+        raise HomeAssistantError(f"ArcTV: {err}") from err
+    except Exception as err:  # noqa: BLE001
+        raise HomeAssistantError(f"ArcTV: сервер не отвечает ({err})") from err

@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const store = require('./store');
 const notify = require('./notify');
 const holidays = require('./holidays');
+const remote = require('./remote');   // команды из Home Assistant (1.1.1) — тоже по ожидающему запросу
 const tvs = require('./tvs');   // уведомления (1.0.9) идут по тому же ожидающему запросу
 
 const BASE = process.env.HA_API_URL || 'http://supervisor/core/api';
@@ -38,7 +39,8 @@ function bump() {
   const w = waiters; waiters = [];
   for (const f of w) { try { f(); } catch (e) {} }
 }
-notify.setOnNew(bump);   // новое уведомление — ожидающие телевизоры получают ответ сразу
+notify.setOnNew(bump);
+remote.setOnNew(bump);   // команда из HA (1.1.1) — ожидающий телевизор получает её сразу   // новое уведомление — ожидающие телевизоры получают ответ сразу
 
 async function ha(method, path, body, raw) {
   const r = await fetch(BASE + path, {
@@ -129,7 +131,7 @@ function keyOk(k) { const c = cfg(); return !!(c.key && k && String(k) === c.key
 function view(dev) {
   const show = enabled() && store.doorAllowed(dev);
   return Object.assign({ seq: S.seq, active: show && S.active, ringAt: S.ringAt, status: S.status, statusAt: S.statusAt, on: show, fps: fps(), now: Date.now() },
-    notify.view(dev), { holAt: (store.getSettings()._holAt || 0) + holidays.REV });   // праздники — сразу на ТВ (1.0.18)
+    notify.view(dev), remote.view(dev), { holAt: (store.getSettings()._holAt || 0) + holidays.REV });   // праздники — сразу на ТВ (1.0.18)
 }
 
 // Ожидающий запрос: ответ сразу, если у телевизора старый seq, иначе — при изменении или через 25 с

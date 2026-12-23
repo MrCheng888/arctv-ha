@@ -15,6 +15,7 @@ const epg = require('./lib/epg');
 const holidays = require('./lib/holidays');
 const door = require('./lib/door');
 const notify = require('./lib/notify');
+const remote = require('./lib/remote');
 const tvs = require('./lib/tvs');
 const peer0 = () => require('./lib/peer');
 const cams = require('./lib/cams');
@@ -269,12 +270,30 @@ async function route(req, res) {
     send(res, 200, tvs.report(dev, await readBody(req, 16 * 1024), (req.socket && req.socket.remoteAddress) || ''));
     return;
   }
+  // Дерево каналов от телевизора (1.1.1) — для «Обзора медиа» в HA
+  if (m === 'POST' && p === '/api/tv/tree') {
+    const dev = String(q.get('dev') || '');
+    if (!store.isAllowed(dev)) { send(res, 403, { error: 'Телевизор не разрешён на сервере', notAllowed: true }); return; }
+    const r = tvs.setTree(dev, await readBody(req, 2 * 1024 * 1024));
+    send(res, r.ok ? 200 : 400, r);
+    return;
+  }
   if (p.indexOf('/api/ha/') === 0) {
     if (!haAuth(req, q)) { send(res, 403, { error: 'Нет доступа (только Home Assistant)' }); return; }
     // только основной сервер: на запасном (NAS) телевизоры для HA не нужны
     if (store.isReplica()) { send(res, 409, { error: 'Это запасной сервер — интеграция работает только с основным' }); return; }
     if (m === 'GET' && p === '/api/ha/state') { send(res, 200, haState()); return; }
     if (m === 'GET' && p === '/api/ha/wait') { tvs.wait(q.get('seq'), req, () => { if (!res.writableEnded) { send(res, 200, haState()); } }); return; }
+    // Управление (1.1.1): команда телевизору; дерево его каналов для «Обзора медиа»
+    if (m === 'POST' && p === '/api/ha/cmd') {
+      const b = await readBody(req, 16 * 1024), dev = String(b.dev || '');
+      if (!store.isAllowed(dev)) { send(res, 404, { error: 'Нет такого телевизора' }); return; }
+      if (!tvs.online(dev)) { send(res, 409, { error: 'Телевизор не на связи (выключен или приложение не запущено)' }); return; }
+      const r = remote.add(dev, b);
+      send(res, r.ok ? 200 : 400, r);
+      return;
+    }
+    if (m === 'GET' && p === '/api/ha/tree') { send(res, 200, tvs.tree(String(q.get('dev') || ''))); return; }
     if (m === 'POST' && p === '/api/ha/notify') {
       const b = await readBody(req, 16 * 1024);
       const to = b.dev ? [].concat(b.dev).map(String) : null;

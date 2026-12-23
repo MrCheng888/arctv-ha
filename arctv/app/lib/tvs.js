@@ -11,12 +11,15 @@ const store = require('./store');
 const ONLINE_MS = 45000;   // без ожидающего запроса дольше — «не на связи» (ТВ переподключается каждые ≤25 с)
 const WAIT_MS = 25000;
 const FILE = () => path.join(store.DIR, 'tvstate.json');
+const TREE_FILE = () => path.join(store.DIR, 'tvtree.json');   // 1.1.1: каналы каждого ТВ для «Обзора медиа» в HA
 
 let T = {}, seq = 1, waiters = [], saveTimer = null;
 const conn = {};           // открытые ожидающие запросы по ТВ
 const lastWait = {};       // когда ТВ последний раз был на ожидающем запросе
 
 try { T = JSON.parse(fs.readFileSync(FILE(), 'utf8')) || {}; } catch (e) { T = {}; }
+let TREES = {};
+try { TREES = JSON.parse(fs.readFileSync(TREE_FILE(), 'utf8')) || {}; } catch (e) { TREES = {}; }
 
 function dayKey(ms) { const d = new Date(ms); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
 
@@ -57,6 +60,8 @@ function account(dev, now) {
 const str = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, n);
 
 // От телевизора: {scr, mode, paused, ch: {n, name, logo}, prog, lag (мин), srv, ver, sleep}
+// 1.1.1: ps, pe — начало и конец передачи (с, Unix), arch — у канала есть архив, off — сдвиг места показа от «сейчас» (с),
+// pos — место на паузе (с, Unix), th — отпечаток дерева каналов (нет у приложений до 1.1.1 — им команды не шлём)
 function report(dev, b, ip) {
   b = b || {};
   const now = Date.now();
@@ -66,13 +71,36 @@ function report(dev, b, ip) {
   const v = {
     scr: str(b.scr, 20), mode: ['live', 'archive', 'stop'].indexOf(b.mode) >= 0 ? b.mode : 'stop', paused: !!b.paused,
     chN: ch ? (+ch.n || 0) : 0, chName: ch ? str(ch.name, 80) : '', logo: ch && /^https?:\/\//.test(String(ch.logo || '')) ? str(ch.logo, 500) : '',
-    prog: str(b.prog, 200), lag: Math.max(0, Math.round(+b.lag || 0)), srv: b.srv === 'backup' ? 'backup' : 'primary', ver: str(b.ver, 20), sleep: !!b.sleep
+    prog: str(b.prog, 200), lag: Math.max(0, Math.round(+b.lag || 0)), srv: b.srv === 'backup' ? 'backup' : 'primary', ver: str(b.ver, 20), sleep: !!b.sleep,
+    ps: Math.max(0, Math.round(+b.ps || 0)), pe: Math.max(0, Math.round(+b.pe || 0)), arch: b.arch ? 1 : 0,
+    off: Math.min(0, Math.round(+b.off || 0)), pos: Math.max(0, Math.round(+b.pos || 0)), th: str(b.th, 40)
   };
   const changed = JSON.stringify(v) !== JSON.stringify(x.v);
   x.v = v; x.at = now; x.ip = str(ip, 60);
   if (changed) { save(); bump(); }
-  return { ok: true };
+  const t = TREES[dev];
+  return v.th && (!t || t.th !== v.th) ? { ok: true, needTree: true } : { ok: true };
 }
+
+// Дерево каналов от телевизора (1.1.1): [{name, ch: [[номер, название, логотип, ключ], …]}, …]
+let treeTimer = null;
+function setTree(dev, b) {
+  b = b || {};
+  if (!Array.isArray(b.groups)) { return { ok: false, error: 'Нет групп' }; }
+  const groups = b.groups.slice(0, 300).map((g) => ({
+    name: str(g && g.name, 120),
+    ch: (Array.isArray(g && g.ch) ? g.ch : []).slice(0, 5000).map((c) => [Math.round(+c[0] || 0), str(c[1], 120), /^https?:\/\//.test(String(c[2] || '')) ? str(c[2], 500) : '', str(c[3], 300)])
+  })).filter((g) => g.name && g.ch.length);
+  TREES[dev] = { th: str(b.th, 40), at: Date.now(), groups };
+  if (!treeTimer) {
+    treeTimer = setTimeout(() => {
+      treeTimer = null;
+      try { fs.writeFileSync(TREE_FILE() + '.tmp', JSON.stringify(TREES)); fs.renameSync(TREE_FILE() + '.tmp', TREE_FILE()); } catch (e) {}
+    }, 2000);
+  }
+  return { ok: true, groups: groups.length };
+}
+function tree(dev) { const t = TREES[dev]; return t ? { at: t.at, groups: t.groups } : { at: 0, groups: [] }; }
 
 // Ожидающий запрос домофона: ТВ на связи
 function connOpen(dev) {
@@ -115,6 +143,9 @@ function list() {
       ch: on && v.mode !== 'stop' && v.chN ? v.chN + ' ' + v.chName : '', chName: on ? v.chName || '' : '', chN: on ? v.chN || 0 : 0,
       logo: on && v.mode !== 'stop' ? v.logo || '' : '', prog: on && v.mode !== 'stop' ? v.prog || '' : '', lag,
       srv: v.srv || '', ver: v.ver || d.ver || '',
+      // 1.1.1: управление — только приложениям 1.1.1+ (они шлют th); передача и место показа — для ползунка в HA
+      ctl: !!v.th, ps: on && v.mode !== 'stop' ? v.ps || 0 : 0, pe: on && v.mode !== 'stop' ? v.pe || 0 : 0,
+      arch: on && v.mode !== 'stop' ? v.arch || 0 : 0, off: on && v.mode !== 'stop' ? v.off || 0 : 0, pos: on && v.paused ? v.pos || 0 : 0,
       seen: Math.floor(Math.max(lastWait[d.id] || 0, x.at || 0, d.seen || 0) / 60000) * 60000,   // до минуты (1.0.13): «Последняя связь» меняется раз в минуту
       today: Math.round((x.day === dayKey(now) ? x.today || 0 : 0) / 60000)
     };
@@ -131,4 +162,4 @@ function wait(s, req, cb) {
   req.on('close', () => { if (!done) { done = true; clearTimeout(t); waiters = waiters.filter((f) => f !== fire); } });
 }
 
-module.exports = { report, connOpen, connClose, list, wait, bump, seq: () => seq, online };
+module.exports = { setTree, tree, report, connOpen, connClose, list, wait, bump, seq: () => seq, online };

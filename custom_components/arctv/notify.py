@@ -35,9 +35,15 @@ COLORS = ["red", "yellow", "green", "blue"]   # без цвета — обычн
 
 def _record(entity) -> None:
     """Время последней отправки (состояние объекта) — и для arctv.send_message (1.0.20; notify.send_message HA отмечает сам)."""
-    f = getattr(entity, "_async_record_notification", None)
+    f = getattr(entity, "_async_record_notification", None)   # HA новых версий
     if f:
         f()
+        return
+    f = getattr(entity, "_NotifyEntity__set_state", None)        # HA 2024–2026.2: внутренний метод NotifyEntity
+    if f:
+        from homeassistant.util import dt as dt_util
+        f(dt_util.utcnow().isoformat())
+        entity.async_write_ha_state()
 
 
 async def _send(coordinator, message: str, title: str | None, dev: str | None, color: str | None = None) -> None:

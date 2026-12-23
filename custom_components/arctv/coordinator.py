@@ -37,6 +37,23 @@ class ArcTVApi:
     async def wait(self, seq: int) -> dict[str, Any]:
         return await self._get(f"/api/ha/wait?seq={seq}", WAIT_TIMEOUT)
 
+    async def command(self, dev: str, cmd: str, **args: Any) -> None:
+        """Команда телевизору (1.1.1): ch, chnext, chprev, pause, play, toggle, prev, next, seek, live, menu."""
+        body: dict[str, Any] = {"dev": dev, "cmd": cmd, **{k: v for k, v in args.items() if v is not None}}
+        async with self.session.post(
+            self.url + "/api/ha/cmd", json=body, headers=self._headers(), timeout=aiohttp.ClientTimeout(total=10)
+        ) as r:
+            if r.status != 200:
+                try:
+                    msg = (await r.json(content_type=None)).get("error") or ""
+                except Exception:  # noqa: BLE001
+                    msg = (await r.text())[:200]
+                raise ArcTVError(msg or f"HTTP {r.status}")
+
+    async def tree(self, dev: str) -> dict[str, Any]:
+        """Каналы телевизора по группам — для «Обзора медиа» (1.1.1)."""
+        return await self._get(f"/api/ha/tree?dev={dev}", 15)
+
     async def _get(self, path: str, timeout: int) -> dict[str, Any]:
         async with self.session.get(
             self.url + path, headers=self._headers(), timeout=aiohttp.ClientTimeout(total=timeout)

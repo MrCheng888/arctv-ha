@@ -1,17 +1,47 @@
-"""ArcTV: телевизор как медиаплеер (пока только для просмотра — управление будет вторым шагом)."""
+"""ArcTV: телевизор как медиаплеер.
+
+1.0.12 — только просмотр. 1.1.1 — управление (решено пользователем 24.12), для приложений 1.1.1+:
+- пауза / продолжить, стоп — выйти в меню;
+- ⏮ / ⏭ — передачи, как треки в музыке: ⏮ дальше 30 с от начала — в начало текущей, иначе — в начало
+  предыдущей; ⏭ — начало следующей (догнали эфир — эфир);
+- ползунок — место внутри текущей передачи (длина — передача по программе, у каналов без программы — час);
+- «Обзор медиа» — группы и каналы этого телевизора (как на экране, без закрытых групп), нажатие включает канал;
+- play_media: канал по номеру или названию (media_content_type: channel, media_content_id: «206» или «HGTV»).
+Следующий / предыдущий канал, «В эфир», «В меню» — отдельные кнопки (button.py).
+"""
 from __future__ import annotations
 
-from homeassistant.components.media_player import MediaPlayerEntity, MediaPlayerState, MediaType
+from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import quote, unquote
+
+from homeassistant.components.media_player import (
+    BrowseMedia,
+    MediaClass,
+    MediaPlayerEntity,
+    MediaPlayerEntityFeature as F,
+    MediaPlayerState,
+    MediaType,
+)
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import ArcTVConfigEntry
-from .entity import ArcTVTvEntity, add_tvs_when_new, tv_mode
+from .entity import ArcTVTvEntity, add_tvs_when_new, send_command, tv_mode
+
+ROOT = "arctv://root"
+GROUP = "arctv://g/"     # + номер группы
+CHAN = "arctv://ch/"     # + группа / ключ канала (оба через quote)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     c = entry.runtime_data
     add_tvs_when_new(entry, c, async_add_entities, lambda tv: [ArcTVPlayer(c, tv)])
+
+
+def _ts(sec: float) -> datetime:
+    return datetime.fromtimestamp(sec, tz=timezone.utc)
 
 
 class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
@@ -21,6 +51,8 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
 
     def __init__(self, coordinator, tv) -> None:
         super().__init__(coordinator, tv, None)
+
+    # ----- состояние -----
 
     @property
     def state(self) -> MediaPlayerState:
@@ -33,20 +65,37 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
             return MediaPlayerState.PLAYING
         return MediaPlayerState.ON
 
+    def _watching(self) -> bool:
+        return tv_mode(self.tv) in ("live", "archive", "paused") and bool(self.tv.get("ch"))
+
+    @property
+    def supported_features(self) -> F:
+        t = self.tv
+        if not (t.get("online") and t.get("ctl")):
+            return F(0)
+        f = F.PLAY_MEDIA | F.BROWSE_MEDIA
+        if self._watching():
+            f |= F.PAUSE | F.PLAY | F.STOP
+            if t.get("arch"):
+                f |= F.PREVIOUS_TRACK | F.NEXT_TRACK
+                if t.get("ps") and t.get("pe"):
+                    f |= F.SEEK
+        return f
+
     @property
     def media_content_type(self) -> str | None:
         """Канал — только когда он есть (в меню и при выключенном ТВ — пусто, 1.0.20)."""
-        return MediaType.CHANNEL if self.tv.get("ch") and tv_mode(self.tv) not in ("off", "menu", "cams") else None
+        return MediaType.CHANNEL if self._watching() else None
 
     @property
     def media_channel(self) -> str | None:
-        return self.tv.get("ch") if self.media_content_type else None
+        return self.tv.get("ch") if self._watching() else None
 
     @property
     def media_title(self) -> str | None:
-        t = self.tv
-        if not self.media_content_type:
+        if not self._watching():
             return None
+        t = self.tv
         return t.get("prog") or t.get("ch") or None
 
     @property
@@ -55,9 +104,112 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
 
     @property
     def media_image_url(self) -> str | None:
-        return self.tv.get("logo") or None
+        return (self.tv.get("logo") or None) if self._watching() else None
+
+    # ползунок: длина — передача; место — момент показа минус её начало
+    @property
+    def media_duration(self) -> int | None:
+        t = self.tv
+        return t["pe"] - t["ps"] if self._watching() and t.get("ps") and t.get("pe") else None
+
+    @property
+    def media_position(self) -> int | None:
+        t = self.tv
+        if self.media_duration is None:
+            return None
+        if t.get("paused") and t.get("pos"):
+            return max(0, t["pos"] - t["ps"])
+        return 0   # отсчёт от «точки ноль» (media_position_updated_at): HA сам прибавляет прошедшее время
+
+    @property
+    def media_position_updated_at(self) -> datetime | None:
+        t = self.tv
+        if self.media_duration is None:
+            return None
+        if t.get("paused") and t.get("pos"):
+            return _ts(t["pos"])
+        # показ идёт: место(сейчас) = сейчас + off − ps → 0 в момент ps − off (атрибуты не меняются, пока смотрят)
+        return _ts(t["ps"] - (t.get("off") or 0))
 
     @property
     def extra_state_attributes(self) -> dict:
         t = self.tv
         return {"arctv_mode": tv_mode(t), "lag_minutes": t.get("lag")}
+
+    # ----- управление -----
+
+    async def _cmd(self, cmd: str, **args: Any) -> None:
+        await send_command(self.coordinator, self.tv_id, cmd, **args)
+
+    async def async_media_pause(self) -> None:
+        await self._cmd("pause")
+
+    async def async_media_play(self) -> None:
+        await self._cmd("play")
+
+    async def async_media_stop(self) -> None:
+        await self._cmd("menu")
+
+    async def async_media_previous_track(self) -> None:
+        await self._cmd("prev")
+
+    async def async_media_next_track(self) -> None:
+        await self._cmd("next")
+
+    async def async_media_seek(self, position: float) -> None:
+        t = self.tv
+        if not t.get("ps"):
+            raise HomeAssistantError("ArcTV: нет данных о передаче — перематывать некуда")
+        await self._cmd("seek", t=int(t["ps"] + max(0, position)))
+
+    async def async_play_media(self, media_type: str, media_id: str, **kwargs: Any) -> None:
+        mid = str(media_id or "").strip()
+        if mid.startswith(CHAN):
+            g, _, ck = mid[len(CHAN):].partition("/")
+            await self._cmd("ch", ck=unquote(ck), g=unquote(g) or None)
+            return
+        if not mid:
+            raise HomeAssistantError("ArcTV: не указан канал")
+        if mid.isdigit():
+            await self._cmd("ch", n=mid)
+        else:
+            await self._cmd("ch", name=mid)
+
+    # ----- обзор медиа: группы → каналы -----
+
+    async def async_browse_media(self, media_content_type: str | None = None, media_content_id: str | None = None) -> BrowseMedia:
+        data = await self.coordinator.api.tree(self.tv_id)
+        groups = data.get("groups") or []
+        name = self.tv.get("name") or "ArcTV"
+        if media_content_id and media_content_id.startswith(GROUP):
+            try:
+                i = int(media_content_id[len(GROUP):])
+                g = groups[i]
+            except (ValueError, IndexError) as err:
+                raise HomeAssistantError("ArcTV: группа не найдена — обновите обзор") from err
+            gq = quote(g["name"], safe="")
+            children = [
+                BrowseMedia(
+                    media_class=MediaClass.CHANNEL, media_content_id=f"{CHAN}{gq}/{quote(c[3], safe='')}",
+                    media_content_type=MediaType.CHANNEL, title=f"{c[0]} {c[1]}", can_play=True, can_expand=False,
+                    thumbnail=c[2] or None,
+                )
+                for c in g["ch"]
+            ]
+            return BrowseMedia(
+                media_class=MediaClass.DIRECTORY, media_content_id=media_content_id, media_content_type="",
+                title=g["name"], can_play=False, can_expand=True, children=children, children_media_class=MediaClass.CHANNEL,
+            )
+        if not groups:
+            raise HomeAssistantError("ArcTV: список каналов ещё не получен — включите приложение на телевизоре (1.1.1+)")
+        children = [
+            BrowseMedia(
+                media_class=MediaClass.DIRECTORY, media_content_id=f"{GROUP}{i}", media_content_type="",
+                title=f"{g['name']} ({len(g['ch'])})", can_play=False, can_expand=True,
+            )
+            for i, g in enumerate(groups)
+        ]
+        return BrowseMedia(
+            media_class=MediaClass.DIRECTORY, media_content_id=ROOT, media_content_type="", title=name,
+            can_play=False, can_expand=True, children=children, children_media_class=MediaClass.DIRECTORY,
+        )
