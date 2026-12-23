@@ -95,7 +95,7 @@ td.n { color: var(--mute); width: 48px; font-variant-numeric: tabular-nums; text
 h2.fold { cursor: pointer; user-select: none; margin-bottom: 0; }
 h2.fold .arr2 { display: inline-block; width: 16px; color: var(--mute); }
 #holSum { text-transform: none; letter-spacing: 0; font-weight: normal; margin-left: 6px; }
-#holSum svg { width: 18px; height: 18px; vertical-align: -4px; }
+#holSum svg, #holSum img { width: 18px; height: 18px; vertical-align: -4px; display: inline !important; }
 #holSum .warn { color: var(--acc); }
 #holBody { margin-top: 10px; }
 .star { border: 0; background: none; padding: 0 4px; font-size: 18px; color: var(--line); }
@@ -129,7 +129,7 @@ h2.fold .arr2 { display: inline-block; width: 16px; color: var(--mute); }
 .hol { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .hol.off { opacity: .55; }
 .hol .ico { width: 34px; height: 34px; flex: none; }
-.hol .ico svg, .hol-next svg { width: 100%; height: 100%; display: block; }
+.hol .ico svg, .hol-next svg, .hol .ico img, .hol-next img { width: 100%; height: 100%; display: block; }
 .hol select, .hol input[type=date] { font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; color-scheme: dark; }
 .hol input[type=number] { width: 80px; margin-top: 0; }
 .hol input.nm { width: 180px; margin-top: 0; flex: 1 1 140px; }
