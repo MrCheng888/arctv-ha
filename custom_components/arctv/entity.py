@@ -5,6 +5,7 @@ from typing import Any
 
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import slugify
 
 from .const import DOMAIN, SERVER_ID
 from .coordinator import ArcTVCoordinator
@@ -17,11 +18,25 @@ def server_device(coordinator: ArcTVCoordinator) -> DeviceInfo:
     )
 
 
+# Коды сущностей: домен.arctv_<устройство>_<что> (1.0.13) — чтобы исключения журнала по шаблону
+# (sensor.arctv_*_channel и т. п.) не задевали чужие сущности
+OBJ = {
+    "channel": "channel", "program": "program", "mode": "mode", "lag": "behind_live", "watch_today": "watch_time_today",
+    "server": "server", "app_version": "app_version", "last_seen": "last_seen", "online": "online", "notify": "notification",
+    "version": "server_version", "nas_version": "nas_version", "playlist_updated": "playlist_updated",
+    "epg_updated": "program_guide_updated", "channels": "channels", "nas_sync": "last_sync_to_nas",
+    "update_problem": "update_error", "nas_online": "nas_online", "notify_all": "notification_to_all_tvs",
+}
+
+
 class ArcTVServerEntity(CoordinatorEntity[ArcTVCoordinator]):
     _attr_has_entity_name = True
+    _domain = ""
 
     def __init__(self, coordinator: ArcTVCoordinator, key: str) -> None:
         super().__init__(coordinator)
+        if self._domain:
+            self.entity_id = f"{self._domain}.arctv_server_{OBJ.get(key, key)}"
         self._attr_translation_key = key
         self._attr_unique_id = f"{SERVER_ID}_{key}"
         self._attr_device_info = server_device(coordinator)
@@ -33,10 +48,14 @@ class ArcTVServerEntity(CoordinatorEntity[ArcTVCoordinator]):
 
 class ArcTVTvEntity(CoordinatorEntity[ArcTVCoordinator]):
     _attr_has_entity_name = True
+    _domain = ""
 
     def __init__(self, coordinator: ArcTVCoordinator, tv: dict[str, Any], key: str | None) -> None:
         super().__init__(coordinator)
         self.tv_id = tv["id"]
+        if self._domain:
+            dev = slugify(tv.get("name") or self.tv_id) or slugify(self.tv_id)
+            self.entity_id = f"{self._domain}.arctv_{dev}" + (f"_{OBJ.get(key, key)}" if key else "")
         if key:
             self._attr_translation_key = key
         self._attr_unique_id = f"{self.tv_id}_{key or 'player'}"
@@ -78,5 +97,11 @@ def add_tvs_when_new(entry, coordinator: ArcTVCoordinator, async_add_entities, m
         if new:
             async_add_entities(new)
 
+    def _check_all() -> None:
+        # телевизор удалён / запрещён на сервере — забыть, чтобы после «Разрешить» создать заново
+        if coordinator.last_update_success and "tvs" in (coordinator.data or {}):
+            known.intersection_update(t["id"] for t in coordinator.data["tvs"])
+        _check()
+
     _check()
-    entry.async_on_unload(coordinator.async_add_listener(_check))
+    entry.async_on_unload(coordinator.async_add_listener(_check_all))

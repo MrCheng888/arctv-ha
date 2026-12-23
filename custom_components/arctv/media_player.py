@@ -15,6 +15,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry, async_
 
 
 class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
+    _domain = "media_player"
     _attr_name = None
     _attr_media_content_type = MediaType.CHANNEL
     _attr_media_image_remotely_accessible = False

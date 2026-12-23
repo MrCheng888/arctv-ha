@@ -71,6 +71,9 @@
       },
       "nas_sync": {
         "name": "Last sync to NAS"
+      },
+      "nas_version": {
+        "name": "Backup server version"
       }
     },
     "binary_sensor": {

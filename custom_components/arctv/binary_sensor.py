@@ -16,6 +16,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry, async_
 
 
 class ArcTVTvOnline(ArcTVTvEntity, BinarySensorEntity):
+    _domain = "binary_sensor"
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
 
     def __init__(self, coordinator, tv) -> None:
@@ -27,6 +28,7 @@ class ArcTVTvOnline(ArcTVTvEntity, BinarySensorEntity):
 
 
 class ArcTVUpdateProblem(ArcTVServerEntity, BinarySensorEntity):
+    _domain = "binary_sensor"
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
 
     def __init__(self, coordinator) -> None:
@@ -42,6 +44,7 @@ class ArcTVUpdateProblem(ArcTVServerEntity, BinarySensorEntity):
 
 
 class ArcTVNasOnline(ArcTVServerEntity, BinarySensorEntity):
+    _domain = "binary_sensor"
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
 
     def __init__(self, coordinator) -> None:
@@ -52,6 +55,3 @@ class ArcTVNasOnline(ArcTVServerEntity, BinarySensorEntity):
         nas = self.srv.get("nas") or {}
         return bool(nas.get("on")) if nas.get("configured") else None
 
-    @property
-    def extra_state_attributes(self) -> dict:
-        return {"nas_version": (self.srv.get("nas") or {}).get("ver") or None}

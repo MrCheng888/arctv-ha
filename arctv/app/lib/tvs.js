@@ -108,7 +108,8 @@ function list() {
       scr: on ? (v.scr || '') : '', mode: on ? (v.mode || 'stop') : 'stop', paused: on && !!v.paused,
       ch: on && v.mode !== 'stop' && v.chN ? v.chN + ' ' + v.chName : '', chName: on ? v.chName || '' : '', chN: on ? v.chN || 0 : 0,
       logo: on && v.mode !== 'stop' ? v.logo || '' : '', prog: on && v.mode !== 'stop' ? v.prog || '' : '', lag,
-      srv: v.srv || '', ver: v.ver || d.ver || '', seen: Math.max(lastWait[d.id] || 0, x.at || 0, d.seen || 0),
+      srv: v.srv || '', ver: v.ver || d.ver || '',
+      seen: Math.floor(Math.max(lastWait[d.id] || 0, x.at || 0, d.seen || 0) / 60000) * 60000,   // до минуты (1.0.13): «Последняя связь» меняется раз в минуту
       today: Math.round((x.day === dayKey(now) ? x.today || 0 : 0) / 60000)
     };
   });

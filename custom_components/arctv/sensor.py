@@ -62,6 +62,10 @@ SERVER_SENSORS: tuple[ArcTVSensorDescription, ...] = (
         value=lambda s: s.get("version") or None,
     ),
     ArcTVSensorDescription(
+        key="nas_version", translation_key="nas_version", entity_category=EntityCategory.DIAGNOSTIC,
+        value=lambda s: (s.get("nas") or {}).get("ver") or None,
+    ),
+    ArcTVSensorDescription(
         key="playlist_updated", translation_key="playlist_updated", device_class=SensorDeviceClass.TIMESTAMP,
         value=lambda s: _ts(s.get("playlistAt")),
     ),
@@ -87,6 +91,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry, async_
 
 
 class ArcTVTvSensor(ArcTVTvEntity, SensorEntity):
+    _domain = "sensor"
     entity_description: ArcTVSensorDescription
 
     def __init__(self, coordinator, tv, description: ArcTVSensorDescription) -> None:
@@ -99,6 +104,7 @@ class ArcTVTvSensor(ArcTVTvEntity, SensorEntity):
 
 
 class ArcTVServerSensor(ArcTVServerEntity, SensorEntity):
+    _domain = "sensor"
     entity_description: ArcTVSensorDescription
 
     def __init__(self, coordinator, description: ArcTVSensorDescription) -> None:

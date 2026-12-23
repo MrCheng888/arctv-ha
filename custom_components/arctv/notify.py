@@ -25,6 +25,7 @@ async def _send(coordinator, message: str, title: str | None, dev: str | None) -
 
 
 class ArcTVNotifyAll(ArcTVServerEntity, NotifyEntity):
+    _domain = "notify"
     def __init__(self, coordinator) -> None:
         super().__init__(coordinator, "notify_all")
 
@@ -33,6 +34,7 @@ class ArcTVNotifyAll(ArcTVServerEntity, NotifyEntity):
 
 
 class ArcTVNotifyTv(ArcTVTvEntity, NotifyEntity):
+    _domain = "notify"
     def __init__(self, coordinator, tv) -> None:
         super().__init__(coordinator, tv, "notify")
 

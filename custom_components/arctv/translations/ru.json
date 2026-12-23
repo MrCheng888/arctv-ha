@@ -71,6 +71,9 @@
       },
       "nas_sync": {
         "name": "Последняя отправка на NAS"
+      },
+      "nas_version": {
+        "name": "Версия запасного сервера"
       }
     },
     "binary_sensor": {
