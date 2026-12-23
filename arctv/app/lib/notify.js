@@ -24,7 +24,8 @@ function clean(t) {
 }
 
 // От HA: {message, title?}. Заголовок, если пришёл, — перед текстом через «: »
-function add(b) {
+// to — номера телевизоров (из интеграции HA: уведомление на один ТВ); нет — всем с флажком
+function add(b, to) {
   b = b || {};
   let text = clean(b.message != null ? b.message : b.text);
   const title = clean(b.title);
@@ -32,18 +33,18 @@ function add(b) {
   if (!text) { return { ok: false, error: 'Нет текста (message)' }; }
   prune();
   lastId++; lastAt = Date.now(); lastText = text;
-  items.push({ id: lastId, at: lastAt, text });
+  items.push({ id: lastId, at: lastAt, text, to: Array.isArray(to) && to.length ? to.map(String) : null });
   if (items.length > MAX_ITEMS) { items = items.slice(-MAX_ITEMS); }
   log(text.length > 80 ? text.slice(0, 80) + '…' : text);
   if (onNew) { setImmediate(onNew); }
   return { ok: true, id: lastId };
 }
 
-// Для телевизора: свежие сообщения (только с флажком «Уведомления»), последний номер и скорость прокрутки
+// Для телевизора: свежие сообщения (общие — только с флажком «Уведомления»; адресованные этому ТВ из HA — всегда), последний номер и скорость прокрутки
 function view(dev) {
   prune();
   const on = store.notifyAllowed(dev);
-  return { nid: lastId, notes: on ? items.map((x) => ({ id: x.id, at: x.at, text: x.text })) : [], nspeed: speed() };
+  return { nid: lastId, notes: items.filter((x) => (x.to ? x.to.indexOf(dev) >= 0 : on)).map((x) => ({ id: x.id, at: x.at, text: x.text })), nspeed: speed() };
 }
 
 function status() {

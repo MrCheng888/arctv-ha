@@ -1,0 +1,96 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "ArcTV",
+        "description": "Address of the ArcTV server add-on. The key is only needed if the server is not an add-on of this Home Assistant (same key as the doorbell).",
+        "data": {
+          "url": "Server URL",
+          "key": "Key (optional)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot connect to the ArcTV server",
+      "auth": "Access denied: enter the key",
+      "replica": "This is the backup server (NAS) — use the primary one"
+    },
+    "abort": {
+      "already_configured": "ArcTV is already configured"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "channel": {
+        "name": "Channel"
+      },
+      "program": {
+        "name": "Program"
+      },
+      "mode": {
+        "name": "Mode",
+        "state": {
+          "off": "Off",
+          "menu": "Menu",
+          "cams": "Cameras",
+          "live": "Live",
+          "archive": "Archive",
+          "paused": "Paused"
+        }
+      },
+      "lag": {
+        "name": "Behind live"
+      },
+      "watch_today": {
+        "name": "Watch time today"
+      },
+      "server": {
+        "name": "Server",
+        "state": {
+          "primary": "Primary",
+          "backup": "Backup"
+        }
+      },
+      "app_version": {
+        "name": "App version"
+      },
+      "last_seen": {
+        "name": "Last seen"
+      },
+      "version": {
+        "name": "Server version"
+      },
+      "playlist_updated": {
+        "name": "Playlist updated"
+      },
+      "epg_updated": {
+        "name": "Program guide updated"
+      },
+      "channels": {
+        "name": "Channels"
+      },
+      "nas_sync": {
+        "name": "Last sync to NAS"
+      }
+    },
+    "binary_sensor": {
+      "online": {
+        "name": "Online"
+      },
+      "update_problem": {
+        "name": "Update error"
+      },
+      "nas_online": {
+        "name": "NAS online"
+      }
+    },
+    "notify": {
+      "notify": {
+        "name": "Notification"
+      },
+      "notify_all": {
+        "name": "Notification to all TVs"
+      }
+    }
+  }
+}

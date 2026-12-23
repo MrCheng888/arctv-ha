@@ -1,0 +1,96 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "ArcTV",
+        "description": "Адрес сервера ArcTV в дополнении Home Assistant. Ключ не нужен (запросы из Home Assistant сервер узнаёт сам); вписывать его — только если сервер в другом месте: ключ — тот же, что у домофона.",
+        "data": {
+          "url": "Адрес сервера",
+          "key": "Ключ (необязательно)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Сервер ArcTV не отвечает по этому адресу",
+      "auth": "Сервер не пускает: впишите ключ",
+      "replica": "Это запасной сервер (NAS) — нужен основной, в дополнении HA"
+    },
+    "abort": {
+      "already_configured": "ArcTV уже добавлен"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "channel": {
+        "name": "Канал"
+      },
+      "program": {
+        "name": "Передача"
+      },
+      "mode": {
+        "name": "Режим",
+        "state": {
+          "off": "Выключен",
+          "menu": "Меню",
+          "cams": "Камеры",
+          "live": "Эфир",
+          "archive": "Архив",
+          "paused": "Пауза"
+        }
+      },
+      "lag": {
+        "name": "Отставание от эфира"
+      },
+      "watch_today": {
+        "name": "Время просмотра за сегодня"
+      },
+      "server": {
+        "name": "Сервер",
+        "state": {
+          "primary": "Основной",
+          "backup": "Запасной"
+        }
+      },
+      "app_version": {
+        "name": "Версия приложения"
+      },
+      "last_seen": {
+        "name": "Последняя связь"
+      },
+      "version": {
+        "name": "Версия сервера"
+      },
+      "playlist_updated": {
+        "name": "Плейлист обновлён"
+      },
+      "epg_updated": {
+        "name": "Программа обновлена"
+      },
+      "channels": {
+        "name": "Каналов"
+      },
+      "nas_sync": {
+        "name": "Последняя отправка на NAS"
+      }
+    },
+    "binary_sensor": {
+      "online": {
+        "name": "На связи"
+      },
+      "update_problem": {
+        "name": "Ошибка обновления"
+      },
+      "nas_online": {
+        "name": "NAS на связи"
+      }
+    },
+    "notify": {
+      "notify": {
+        "name": "Уведомление"
+      },
+      "notify_all": {
+        "name": "Уведомление на все телевизоры"
+      }
+    }
+  }
+}

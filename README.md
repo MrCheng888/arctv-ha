@@ -13,6 +13,14 @@ managed from a web page.
 |---|---|
 | [ArcTV](arctv) | Home IPTV server for Samsung TVs (Tizen and Orsay) |
 
+## Home Assistant integration
+
+The folder [`custom_components/arctv`](custom_components/arctv) is a local integration for Home Assistant
+(not an add-on): copy it to `/config/custom_components/arctv`, restart Home Assistant and add **ArcTV**
+in *Settings → Devices & services*. Each TV becomes a device with a media player (read-only for now),
+sensors (channel, program, mode, behind live, watch time today, online) and a notify entity; the server
+device has version, playlist/guide update times, update error, channel count and NAS status.
+
 ## Features
 
 - **Playlists:** several M3U or Xtream Codes sources, each with its own groups, order and favorites.

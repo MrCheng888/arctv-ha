@@ -5,7 +5,8 @@
 // (в config.yaml дополнения homeassistant_api: true). Без него (сервер на NAS) — домофон не работает.
 const crypto = require('crypto');
 const store = require('./store');
-const notify = require('./notify');   // уведомления (1.0.9) идут по тому же ожидающему запросу
+const notify = require('./notify');
+const tvs = require('./tvs');   // уведомления (1.0.9) идут по тому же ожидающему запросу
 
 const BASE = process.env.HA_API_URL || 'http://supervisor/core/api';
 const TOKEN = () => process.env.SUPERVISOR_TOKEN || process.env.HA_TOKEN || '';
@@ -132,12 +133,13 @@ function view(dev) {
 
 // Ожидающий запрос: ответ сразу, если у телевизора старый seq, иначе — при изменении или через 25 с
 function wait(dev, seq, req, cb) {
-  if (+seq !== S.seq) { cb(view(dev)); return; }
+  tvs.connOpen(dev);   // ТВ на связи (для Home Assistant, 1.0.12)
+  if (+seq !== S.seq) { tvs.connClose(dev); cb(view(dev)); return; }
   let done = false;
-  const fire = () => { if (done) { return; } done = true; clearTimeout(t); cb(view(dev)); };
+  const fire = () => { if (done) { return; } done = true; clearTimeout(t); tvs.connClose(dev); cb(view(dev)); };
   const t = setTimeout(() => { waiters = waiters.filter((f) => f !== fire); fire(); }, WAIT_MS);
   waiters.push(fire);
-  req.on('close', () => { if (!done) { done = true; clearTimeout(t); waiters = waiters.filter((f) => f !== fire); } });
+  req.on('close', () => { if (!done) { done = true; clearTimeout(t); tvs.connClose(dev); waiters = waiters.filter((f) => f !== fire); } });
 }
 
 // Кнопка с пульта: open — открыть дверь, hangup — сбросить вызов

@@ -15,6 +15,8 @@ const epg = require('./lib/epg');
 const holidays = require('./lib/holidays');
 const door = require('./lib/door');
 const notify = require('./lib/notify');
+const tvs = require('./lib/tvs');
+const peer0 = () => require('./lib/peer');
 const cams = require('./lib/cams');
 const peer = require('./lib/peer');
 
@@ -96,6 +98,25 @@ function isIngress(req) {
 
 // Пока логин и пароль не созданы, страница открыта (первый запуск) и предлагает их создать
 function authorized(req) { return isIngress(req) || !auth.hasAccount() || auth.validSession(cookie(req, SID)); }
+
+// Интеграция HA: запросы ядра Home Assistant из внутренней сети Supervisor (172.30.32.1) — без ключа;
+// иначе — с ключом сервера (тот же, что у домофона): ?key=… или заголовок X-ArcTV-Key
+const HA_CORE_IP = process.env.HA_CORE_IP || '172.30.32.1';
+function haAuth(req, q) {
+  const ip = String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
+  return ip === HA_CORE_IP || door.keyOk(q.get('key') || req.headers['x-arctv-key']);
+}
+// Состояние для HA: сервер и телевизоры
+function haServer() {
+  const c = cache.status(), ps = peer0().status(), on = c.sources.filter((x) => x.on);
+  const err = c.lastError || (on.find((x) => x.error) || {}).error || (on.find((x) => x.epgError) || {}).epgError || '';
+  return { version: VERSION, playlistAt: c.playlistAt || 0, epgAt: c.epgAt || 0, error: String(err || ''), channels: c.channels || 0,
+    nas: { configured: ps.role === 'primary', on: ps.state === 'ok', syncAt: ps.syncAt || 0, ver: ps.ver || '' } };
+}
+function haState() { return { seq: tvs.seq(), now: Date.now(), server: haServer(), tvs: tvs.list() }; }
+// сервер изменился (обновление программы, связь с NAS) — интеграция узнает сразу
+let haServerWas = '';
+setInterval(() => { const x = JSON.stringify(haServer()); if (x !== haServerWas) { if (haServerWas) { tvs.bump(); } haServerWas = x; } }, 20000).unref();
 
 function needAuth(res) { send(res, 401, { error: 'Нужно войти', login: true }); }
 
@@ -237,6 +258,29 @@ async function route(req, res) {
     if (!authorized(req)) { needAuth(res); return; }
     send(res, 200, Object.assign(notify.status(), { key: door.key(), host: process.env.HOSTNAME || '' }));
     return;
+  }
+
+  // ----- Home Assistant: интеграция custom_components/arctv (1.0.12, lib/tvs.js) -----
+  // Телевизор сообщает своё состояние (канал, передача, эфир / архив, пауза, экран)
+  if (m === 'POST' && p === '/api/tv/state') {
+    const dev = String(q.get('dev') || '');
+    if (!store.isAllowed(dev)) { send(res, 403, { error: 'Телевизор не разрешён на сервере', notAllowed: true }); return; }
+    send(res, 200, tvs.report(dev, await readBody(req, 16 * 1024), (req.socket && req.socket.remoteAddress) || ''));
+    return;
+  }
+  if (p.indexOf('/api/ha/') === 0) {
+    if (!haAuth(req, q)) { send(res, 403, { error: 'Нет доступа (только Home Assistant)' }); return; }
+    // только основной сервер: на запасном (NAS) телевизоры для HA не нужны
+    if (store.isReplica()) { send(res, 409, { error: 'Это запасной сервер — интеграция работает только с основным' }); return; }
+    if (m === 'GET' && p === '/api/ha/state') { send(res, 200, haState()); return; }
+    if (m === 'GET' && p === '/api/ha/wait') { tvs.wait(q.get('seq'), req, () => { if (!res.writableEnded) { send(res, 200, haState()); } }); return; }
+    if (m === 'POST' && p === '/api/ha/notify') {
+      const b = await readBody(req, 16 * 1024);
+      const to = b.dev ? [].concat(b.dev).map(String) : null;
+      const r = notify.add(b, to);
+      send(res, r.ok ? 200 : 400, r);
+      return;
+    }
   }
 
   // ----- камеры (0.8.1, lib/cams.js) -----

@@ -1,0 +1,12 @@
+{
+  "domain": "arctv",
+  "name": "ArcTV",
+  "codeowners": ["@MrCheng888"],
+  "config_flow": true,
+  "documentation": "https://github.com/MrCheng888/arctv-ha",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/MrCheng888/arctv-ha/issues",
+  "requirements": [],
+  "version": "1.0.12"
+}
