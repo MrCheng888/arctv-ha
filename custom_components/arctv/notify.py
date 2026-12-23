@@ -33,6 +33,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry, async_
 COLORS = ["red", "yellow", "green", "blue"]   # без цвета — обычное (белая рамка)
 
 
+def _record(entity) -> None:
+    """Время последней отправки (состояние объекта) — и для arctv.send_message (1.0.20; notify.send_message HA отмечает сам)."""
+    f = getattr(entity, "_async_record_notification", None)
+    if f:
+        f()
+
+
 async def _send(coordinator, message: str, title: str | None, dev: str | None, color: str | None = None) -> None:
     try:
         await coordinator.api.notify(message, title, dev, color)
@@ -42,7 +49,6 @@ async def _send(coordinator, message: str, title: str | None, dev: str | None, c
 
 class ArcTVNotifyAll(ArcTVServerEntity, NotifyEntity):
     _domain = "notify"
-    _attr_entity_registry_visible_default = False   # скрыт: только для автоматизаций (1.0.18)
     def __init__(self, coordinator) -> None:
         super().__init__(coordinator, "notify_all")
 
@@ -51,11 +57,11 @@ class ArcTVNotifyAll(ArcTVServerEntity, NotifyEntity):
 
     async def async_send_colored(self, message: str, title: str | None = None, color: str | None = None) -> None:
         await _send(self.coordinator, message, title, None, color)
+        _record(self)
 
 
 class ArcTVNotifyTv(ArcTVTvEntity, NotifyEntity):
     _domain = "notify"
-    _attr_entity_registry_visible_default = False
     def __init__(self, coordinator, tv) -> None:
         super().__init__(coordinator, tv, "notify")
 
@@ -64,3 +70,4 @@ class ArcTVNotifyTv(ArcTVTvEntity, NotifyEntity):
 
     async def async_send_colored(self, message: str, title: str | None = None, color: str | None = None) -> None:
         await _send(self.coordinator, message, title, self.tv_id, color)
+        _record(self)

@@ -17,7 +17,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry, async_
 class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
     _domain = "media_player"
     _attr_name = None
-    _attr_media_content_type = MediaType.CHANNEL
     _attr_media_image_remotely_accessible = False
 
     def __init__(self, coordinator, tv) -> None:
@@ -35,12 +34,19 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
         return MediaPlayerState.ON
 
     @property
+    def media_content_type(self) -> str | None:
+        """Канал — только когда он есть (в меню и при выключенном ТВ — пусто, 1.0.20)."""
+        return MediaType.CHANNEL if self.tv.get("ch") and tv_mode(self.tv) not in ("off", "menu", "cams") else None
+
+    @property
     def media_channel(self) -> str | None:
-        return self.tv.get("ch") or None
+        return self.tv.get("ch") if self.media_content_type else None
 
     @property
     def media_title(self) -> str | None:
         t = self.tv
+        if not self.media_content_type:
+            return None
         return t.get("prog") or t.get("ch") or None
 
     @property

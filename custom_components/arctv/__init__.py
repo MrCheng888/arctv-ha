@@ -33,11 +33,12 @@ def _migrate_entity_ids(hass: HomeAssistant, entry: ConfigEntry) -> None:
         if reg.async_get(new_id) is None:
             reg.async_update_entity(ent.entity_id, new_entity_id=new_id)
             _LOGGER.info("ArcTV: %s → %s", ent.entity_id, new_id)
-    # 1.0.18: уведомления — скрытые объекты (карточка «Уведомители» на странице ТВ не нужна); скрываем один раз — если пользователь покажет сам, не трогаем
+    # 1.0.20 (решено пользователем 24.12): уведомления больше не скрываем — карточку «Уведомители» HA показывает
+    # всё равно (с пометкой «Скрыто»), а заголовок карточки — название домена в HA, его не поменять.
+    # Снять скрытие, поставленное интеграцией в 1.0.18 (скрытое самим пользователем — не трогаем).
     for ent in er.async_entries_for_config_entry(reg, entry.entry_id):
-        if ent.domain == "notify" and ent.hidden_by is None and not ent.options.get(DOMAIN, {}).get("hidden_once"):
-            reg.async_update_entity(ent.entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION)
-            reg.async_update_entity_options(ent.entity_id, DOMAIN, {"hidden_once": True})
+        if ent.domain == "notify" and ent.hidden_by == er.RegistryEntryHider.INTEGRATION:
+            reg.async_update_entity(ent.entity_id, hidden_by=None)
 
 
 def _tv_id(device: dr.DeviceEntry) -> str | None:
@@ -72,6 +73,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry) -> boo
 
     _prune()
     entry.async_on_unload(coordinator.async_add_listener(_prune))
+
+    # Версия ПО устройства (1.0.20): HA берёт sw_version только при создании устройства — после обновления
+    # приложения на ТВ / сервера на странице устройства оставалась старая. Обновляем сами при изменении.
+    @callback
+    def _versions() -> None:
+        data = coordinator.data or {}
+        if not coordinator.last_update_success:
+            return
+        vers = {t["id"]: t.get("ver") for t in data.get("tvs") or [] if t.get("ver")}
+        if coordinator.server.get("version"):
+            vers[SERVER_ID] = coordinator.server.get("version")
+        devreg = dr.async_get(hass)
+        for device in dr.async_entries_for_config_entry(devreg, entry.entry_id):
+            v = vers.get(_tv_id(device) or "")
+            if v and device.sw_version != v:
+                devreg.async_update_device(device.id, sw_version=v)
+
+    _versions()
+    entry.async_on_unload(coordinator.async_add_listener(_versions))
 
     # Журнал: «смотрят канал», когда канал продержался больше минуты
     watch = WatchLog(hass, coordinator)
