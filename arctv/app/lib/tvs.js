@@ -82,7 +82,7 @@ function connOpen(dev) {
 function connClose(dev) { conn[dev] = Math.max(0, (conn[dev] || 0) - 1); lastWait[dev] = Date.now(); }
 
 // Раз в 15 с: кто пропал со связи — сообщить; время просмотра — досчитать
-let lastOnline = {};
+let lastOnline = {}, lastMin = {};
 setInterval(() => {
   const now = Date.now();
   let changed = false;
@@ -91,6 +91,10 @@ setInterval(() => {
     account(d.id, now);
     const on = online(d.id, now);
     if (lastOnline[d.id] !== on) { lastOnline[d.id] = on; changed = true; }
+    // время просмотра выросло на минуту — сообщить интеграции (1.0.14; без этого датчик стоял до следующего изменения)
+    const x = T[d.id], min = x ? Math.round((x.today || 0) / 60000) : 0;
+    if (lastMin[d.id] !== undefined && lastMin[d.id] !== min) { changed = true; }
+    lastMin[d.id] = min;
   }
   if (changed) { bump(); }
   save();
