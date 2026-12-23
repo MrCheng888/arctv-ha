@@ -10,7 +10,9 @@ const KEEP_MS = 60000;
 const MAX_ITEMS = 20;
 const MAX_LEN = 500;
 
-let items = [], lastId = 0, lastAt = 0, lastText = '', onNew = null;
+// Номера растут и после перезапуска сервера (1.0.17): начинаем с текущего времени в мс — телевизор помнит
+// последний номер и меньшие считает старыми (с 0 после перезапуска уведомления пропадали бы)
+let items = [], lastId = Date.now(), lastAt = 0, lastText = '', onNew = null;
 
 function cfg() { return store.getSettings().NOTIFY || { speed: 4 }; }
 function speed() { const s = +cfg().speed; return isNaN(s) ? 4 : Math.min(8, Math.max(2, s)); }
