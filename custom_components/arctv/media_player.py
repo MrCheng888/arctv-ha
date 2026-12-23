@@ -8,7 +8,8 @@
 - «Обзор медиа» — группы и каналы этого телевизора (как на экране, без закрытых групп), нажатие включает канал;
 - play_media: канал по номеру или названию (media_content_type: channel, media_content_id: «206» или «HGTV»).
 Следующий / предыдущий канал, «В эфир», «В меню» — отдельные кнопки (button.py).
-Включить / выключить — если в «Настроить» выбран объект телевизора из другой интеграции (Samsung): команда уходит ему.
+Включить / выключить и громкость (1.1.2) — если в «Настроить» выбран объект телевизора из другой интеграции (Samsung):
+команда уходит ему; громкость и «без звука» показываются его же.
 """
 from __future__ import annotations
 
@@ -24,7 +25,8 @@ from homeassistant.components.media_player import (
     MediaPlayerState,
     MediaType,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -74,10 +76,49 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
         """Объект питания телевизора из другой интеграции («Настроить», 1.1.1) или None."""
         return (getattr(self.coordinator, "power", None) or {}).get(self.tv_id)
 
+    # Громкость (1.1.2) — тоже у объекта питания: что он умеет (Samsung — шаг и «без звука»), то и у ArcTV
+    VOLUME = F.VOLUME_SET | F.VOLUME_STEP | F.VOLUME_MUTE
+
+    def _pstate(self):
+        return self.hass.states.get(self._power) if self._power and self.hass else None
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        if self._power:
+            @callback
+            def _changed(_event: Event) -> None:
+                self.async_write_ha_state()   # громкость / вкл-выкл у Samsung изменились — показать
+            self.async_on_remove(async_track_state_change_event(self.hass, [self._power], _changed))
+
+    @property
+    def volume_level(self) -> float | None:
+        s = self._pstate()
+        return s.attributes.get("volume_level") if s else None
+
+    @property
+    def is_volume_muted(self) -> bool | None:
+        s = self._pstate()
+        return s.attributes.get("is_volume_muted") if s else None
+
+    async def async_set_volume_level(self, volume: float) -> None:
+        await self._power_call("volume_set", volume_level=volume)
+
+    async def async_volume_up(self) -> None:
+        await self._power_call("volume_up")
+
+    async def async_volume_down(self) -> None:
+        await self._power_call("volume_down")
+
+    async def async_mute_volume(self, mute: bool) -> None:
+        await self._power_call("volume_mute", is_volume_muted=mute)
+
     @property
     def supported_features(self) -> F:
         t = self.tv
         base = F.TURN_ON | F.TURN_OFF if self._power else F(0)
+        s = self._pstate()
+        if s and s.state not in ("off", "unavailable", "unknown"):
+            base |= F(int(s.attributes.get("supported_features") or 0)) & self.VOLUME
         if not (t.get("online") and t.get("ctl")):
             return base
         f = base | F.PLAY_MEDIA | F.BROWSE_MEDIA
@@ -148,13 +189,13 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
     async def _cmd(self, cmd: str, **args: Any) -> None:
         await send_command(self.coordinator, self.tv_id, cmd, **args)
 
-    async def _power_call(self, service: str) -> None:
+    async def _power_call(self, service: str, **data: Any) -> None:
         ent = self._power
         if not ent:
             raise HomeAssistantError("ArcTV: для этого телевизора не выбран объект питания (ArcTV → Настроить)")
         if self.hass.states.get(ent) is None:
             raise HomeAssistantError(f"ArcTV: объект питания {ent} не найден")
-        await self.hass.services.async_call("media_player", service, {"entity_id": ent}, blocking=True)
+        await self.hass.services.async_call("media_player", service, {"entity_id": ent, **data}, blocking=True)
 
     async def async_turn_on(self) -> None:
         await self._power_call("turn_on")
