@@ -61,6 +61,11 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
     def state(self) -> MediaPlayerState:
         m = tv_mode(self.tv)
         if m == "off":
+            # 1.1.3: приложение не запущено, но сам телевизор включён (по объекту питания) — «вкл»: иначе HA
+            # прячет громкость в карточке (замечание пользователя 24.12)
+            ps = self._pstate()
+            if ps and ps.state not in ("off", "standby", "unavailable", "unknown"):
+                return MediaPlayerState.ON
             return MediaPlayerState.OFF
         if m == "paused":
             return MediaPlayerState.PAUSED
