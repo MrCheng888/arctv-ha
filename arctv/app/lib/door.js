@@ -5,6 +5,7 @@
 // (в config.yaml дополнения homeassistant_api: true). Без него (сервер на NAS) — домофон не работает.
 const crypto = require('crypto');
 const store = require('./store');
+const notify = require('./notify');   // уведомления (1.0.9) идут по тому же ожидающему запросу
 
 const BASE = process.env.HA_API_URL || 'http://supervisor/core/api';
 const TOKEN = () => process.env.SUPERVISOR_TOKEN || process.env.HA_TOKEN || '';
@@ -35,6 +36,7 @@ function bump() {
   const w = waiters; waiters = [];
   for (const f of w) { try { f(); } catch (e) {} }
 }
+notify.setOnNew(bump);   // новое уведомление — ожидающие телевизоры получают ответ сразу
 
 async function ha(method, path, body, raw) {
   const r = await fetch(BASE + path, {
@@ -124,7 +126,8 @@ function keyOk(k) { const c = cfg(); return !!(c.key && k && String(k) === c.key
 // Состояние для телевизора: показывать ли окно (домофон включён, флажок в карточке телевизора)
 function view(dev) {
   const show = enabled() && store.doorAllowed(dev);
-  return { seq: S.seq, active: show && S.active, ringAt: S.ringAt, status: S.status, statusAt: S.statusAt, on: show, fps: fps(), now: Date.now() };
+  return Object.assign({ seq: S.seq, active: show && S.active, ringAt: S.ringAt, status: S.status, statusAt: S.statusAt, on: show, fps: fps(), now: Date.now() },
+    notify.view(dev));
 }
 
 // Ожидающий запрос: ответ сразу, если у телевизора старый seq, иначе — при изменении или через 25 с

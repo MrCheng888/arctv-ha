@@ -14,6 +14,7 @@ const sources = require('./lib/sources');
 const epg = require('./lib/epg');
 const holidays = require('./lib/holidays');
 const door = require('./lib/door');
+const notify = require('./lib/notify');
 const cams = require('./lib/cams');
 const peer = require('./lib/peer');
 
@@ -215,6 +216,27 @@ async function route(req, res) {
       send(res, 200, door.status());
       return;
     }
+  }
+
+  // ----- уведомления (1.0.9, lib/notify.js) -----
+  // От Home Assistant (служба notify.arctv, платформа rest): POST /notify?key=… {message, title?}; ключ — домофона
+  if (m === 'POST' && p === '/notify') {
+    if (!door.keyOk(q.get('key') || req.headers['x-arctv-key'])) { send(res, 403, { error: 'Неверный ключ' }); return; }
+    const r = notify.add(await readBody(req, 16 * 1024));
+    send(res, r.ok ? 200 : 400, r);
+    return;
+  }
+  // Для страницы сервера: проверка — текст на телевизоры с флажком «Уведомления»
+  if (p === '/api/notify/test' && m === 'POST') {
+    if (!authorized(req)) { needAuth(res); return; }
+    const r = notify.add({ message: (await readBody(req, 16 * 1024)).message });
+    send(res, r.ok ? 200 : 400, Object.assign(r, notify.status()));
+    return;
+  }
+  if (p === '/api/notify/status') {
+    if (!authorized(req)) { needAuth(res); return; }
+    send(res, 200, Object.assign(notify.status(), { key: door.key(), host: process.env.HOSTNAME || '' }));
+    return;
   }
 
   // ----- камеры (0.8.1, lib/cams.js) -----

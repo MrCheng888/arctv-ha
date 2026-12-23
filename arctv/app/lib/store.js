@@ -66,6 +66,8 @@ const DEFAULTS = {
     open: 'script.entrance_open_door_hangup', hangup: 'script.entrance_hangup', fps: 1, key: '' },
   // Камеры (0.8.1, lib/cams.js): fps — кадров в секунду при просмотре; items — выбранные camera.* из HA
   CAMS: { fps: 2, items: [] },
+  // Уведомления (1.0.9, lib/notify.js): скорость прокрутки длинного текста, символов в секунду (2–8)
+  NOTIFY: { speed: 4 },
   // Запасной сервер (1.0.1, lib/peer.js). PEER — на основном (HA): адрес NAS и ключ (создаётся сам);
   // REPLICA — на запасном (NAS): ключ основного (вписывается на странице NAS). Не передаются при отправке.
   PEER: { url: '', key: '' },
@@ -82,7 +84,7 @@ const PL_DEFAULTS = {
   GROUP_NAMES: {}              // свои имена групп (0.7.2): {имя у провайдера: своё}; остальные настройки — по имени провайдера
 };
 const PL_KEYS = Object.keys(PL_DEFAULTS);
-const SOURCE_KEYS = ['SOURCES', 'REFRESH_HOURS', 'EPG_PAST_HOURS', 'EPG_FUTURE_HOURS', 'ADULT_KEYWORDS', 'HOLIDAYS', 'DOOR', 'CAMS'];
+const SOURCE_KEYS = ['SOURCES', 'REFRESH_HOURS', 'EPG_PAST_HOURS', 'EPG_FUTURE_HOURS', 'ADULT_KEYWORDS', 'HOLIDAYS', 'DOOR', 'CAMS', 'NOTIFY'];
 const COMMON_KEYS = ['EPG_SHIFT_MIN', 'ADULT_PIN', 'ARCHIVE_STEP_SEC', 'ARCHIVE_BIG_STEP_SEC', 'LIVE_EDGE_SEC'];
 const DEVICE_KEYS = ['START_BUFFER_SEC', 'START_LOW_BITRATE', 'ZAP_DELAY_MS', 'CHLIST_HIDE_SEC', 'ACCENT', 'OVERLAY_OPACITY'];
 // источники, которые нужны телевизору как запасной путь без сервера (группы и программа — по плейлистам, server.js)
@@ -158,6 +160,12 @@ function cleanValue(k, v) {
       items.push({ ent, name, on });
     }
     return { fps: Math.min(10, Math.max(1, fps)), items };
+  }
+  if (k === 'NOTIFY') {                              // {speed}: символов в секунду, 2–8
+    if (!v || typeof v !== 'object' || Array.isArray(v)) { return undefined; }
+    let sp = parseInt(v.speed, 10);
+    if (isNaN(sp)) { sp = DEFAULTS.NOTIFY.speed; }
+    return { speed: Math.min(8, Math.max(2, sp)) };
   }
   if (k === 'DOOR') {                                // {on, camera, timer, open, hangup, key}; сущности HA — вида domain.name
     if (!v || typeof v !== 'object' || Array.isArray(v)) { return undefined; }
@@ -369,6 +377,8 @@ function extAllowed(dev) { return !(dev && devices[dev] && devices[dev].extAllow
 function isAllowed(dev) { return !!(dev && devices[dev] && devices[dev].allowed); }
 // Окно домофона на этом телевизоре (0.7.9): флажок в карточке, по умолчанию нет; только разрешённым
 function doorAllowed(dev) { return !!(dev && devices[dev] && devices[dev].allowed && devices[dev].door === true); }
+// Уведомления из Home Assistant на этом телевизоре (1.0.9): флажок в карточке, по умолчанию нет
+function notifyAllowed(dev) { return !!(dev && devices[dev] && devices[dev].allowed && devices[dev].notify === true); }
 // Плитка «Камеры» на этом телевизоре (0.8.1): флажок в карточке, по умолчанию нет
 function camsAllowed(dev) { return !!(dev && devices[dev] && devices[dev].allowed && devices[dev].cams === true); }
 
@@ -416,6 +426,7 @@ function saveDevice(dev, input) {
   if (typeof input.extAllowed === 'boolean') { d.extAllowed = input.extAllowed; }
   if (typeof input.door === 'boolean') { d.door = input.door; }
   if (typeof input.cams === 'boolean') { d.cams = input.cams; }
+  if (typeof input.notify === 'boolean') { d.notify = input.notify; }
   for (const k of DEVICE_KEYS) {
     if (!input.set || !(k in input.set)) { continue; }
     const v = cleanValue(k, input.set[k]);
@@ -599,6 +610,6 @@ module.exports = {
   isReplica, setPeer, setReplica, snapshot, closedConfig, closedSame, importClosed, importFull,
   DIR, writeAtomic, readText, readBuf, readJson, remove,
   getSettings, saveSettings, plSettings, dropPl, PL_KEYS, SOURCE_KEYS, COMMON_KEYS, DEVICE_KEYS, ACCENTS,
-  seenDevice, listDevices, isAllowed, doorAllowed, camsAllowed, closedAllowed, extAllowed, deviceConfig, applyTvChanges, saveDevice,
+  seenDevice, listDevices, isAllowed, doorAllowed, notifyAllowed, camsAllowed, closedAllowed, extAllowed, deviceConfig, applyTvChanges, saveDevice,
   getState, favOf, changeFavorites, addSave, removeSave, flush
 };

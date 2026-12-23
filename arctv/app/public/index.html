@@ -267,6 +267,29 @@ input[readonly] { opacity: .6; }
   </section>
 
   <section>
+    <h2 class="fold" id="ntfHead"><span class="arr2" id="ntfArr">▸</span>Уведомления<span id="ntfSum" class="muted"></span></h2>
+    <div id="ntfBody" class="hidden">
+    <p class="sub">Текст из Home Assistant (служба <code>notify.arctv</code>) — строкой внизу экрана поверх любого экрана на телевизорах с флажком «Уведомления» в карточке телевизора. Короткий текст виден 10 секунд; длинный медленно прокручивается до конца. Несколько уведомлений — по очереди. Пока открыта нижняя панель плеера, строка над ней. Выключенный в этот момент телевизор уведомление не покажет и после включения. Работает только в дополнении Home Assistant (на запасном сервере — нет).</p>
+    <div id="ntfState" class="hint" style="margin-bottom:10px"></div>
+    <form class="grid" id="ntfForm" autocomplete="off">
+      <label>Скорость прокрутки, символов в секунду <input type="number" name="speed" min="2" max="8" step="1"><div class="hint">2–8, обычно 4. Только для длинного текста, который не помещается в строку.</div></label>
+      <div class="row wide"><button class="primary" type="submit">Сохранить</button><span id="ntfMsg" class="muted"></span></div>
+    </form>
+    <div class="row" style="margin-top:10px"><input type="text" id="ntfText" maxlength="500" style="flex:1" value="Проверка уведомления: строка внизу экрана ArcTV">
+      <button type="button" id="ntfTest">Проверить на телевизорах</button><span id="ntfTestMsg" class="muted"></span></div>
+    <details style="margin-top:16px">
+      <summary style="cursor:pointer;font-weight:600">Информация: что настроить в Home Assistant</summary>
+      <div class="hint" style="margin-top:8px">1) Служба <code>notify.arctv</code> — в пакет <code>/config/includes/packages/arctv.yaml</code> (рядом с <code>rest_command</code> домофона), затем перезапуск HA:</div>
+      <textarea id="ntfYaml1" rows="8" readonly></textarea>
+      <div class="hint">2) Строка для <code>/config/secrets.yaml</code> (ключ тот же, что у домофона; не пишите его в другие файлы HA):</div>
+      <textarea id="ntfYamlS" rows="2" readonly></textarea>
+      <div class="hint">3) В автоматизации или скрипте:</div>
+      <textarea id="ntfYaml2" rows="4" readonly></textarea>
+    </details>
+    </div>
+  </section>
+
+  <section>
     <h2 class="fold" id="camsHead"><span class="arr2" id="camsArr">▸</span>Камеры<span id="camsSum" class="muted"></span></h2>
     <div id="camsBody" class="hidden">
     <p class="sub">Плитка «Камеры» — последняя на экране групп у телевизоров с флажком «Камеры» в карточке (раздел «Телевизоры»). Список ниже сервер берёт из Home Assistant сам, руками ничего добавлять не нужно: галочка — показывать на телевизорах, имя — подпись плитки (у включённых имена должны быть разными). Одна и та же камера может встречаться в списке несколько раз — это разные интеграции HA; включайте ту, у которой «Снимок» надёжно показывает картинку. Камеру, пропавшую из HA, можно удалить. Звука нет: это картинка с выбранной частотой. Без сервера или вне дополнения HA плитки на телевизорах нет.</p>
@@ -560,6 +583,7 @@ function renderTvs() {
       '<div><label class="chk"><input type="checkbox" data-c="closedAllowed"' + (d.closedAllowed !== false ? ' checked' : '') + (SET && SET.replica ? ' disabled' : '') + '> Закрытые группы (по PIN)</label><div class="hint">' + (SET && SET.replica ? '<span class="ro-hint">' + esc(roText()) + '</span>' : 'Снять — этот телевизор не получает их каналы вовсе.') + '</div></div>' +
       '<div><label class="chk"><input type="checkbox" data-c="extAllowed"' + (d.extAllowed !== false ? ' checked' : '') + '> Расширенные группы</label><div class="hint">Снять — этот телевизор не получает их каналы, в Tools нет «Расширенного режима».</div></div>' +
       '<div><label class="chk"><input type="checkbox" data-c="door"' + (d.door === true ? ' checked' : '') + '> Домофон</label><div class="hint">Окно звонка в дверь поверх эфира (раздел «Домофон»).</div></div>' +
+      '<div><label class="chk"><input type="checkbox" data-c="notify"' + (d.notify === true ? ' checked' : '') + '> Уведомления</label><div class="hint">Строка с текстом из Home Assistant внизу экрана (раздел «Уведомления»).</div></div>' +
       '<div><label class="chk"><input type="checkbox" data-c="cams"' + (d.cams === true ? ' checked' : '') + '> Камеры</label><div class="hint">Плитка «Камеры» на экране групп (раздел «Камеры»).</div></div>' +
       '<div class="wide"><label>Цвет оформления</label><div class="swatches">' + Object.keys(ACCENTS).map(function (k) {
         return '<button type="button" class="sw' + (d.set.ACCENT === k ? ' on' : '') + '" data-acc="' + k + '" title="' + ACCENTS[k][0] + '" style="background:' + ACCENTS[k][1] + '"></button>';
@@ -592,7 +616,7 @@ $('tvs').addEventListener('click', function (e) {
       if (f !== 'name') { set[f] = el.type === 'checkbox' ? el.checked : el.value; }
     });
     if (on) { set.ACCENT = on.getAttribute('data-acc'); }
-    api('POST', '/api/device', { dev: dev, name: c.querySelector('[data-f="name"]').value, set: set, closedAllowed: c.querySelector('[data-c="closedAllowed"]').checked, extAllowed: c.querySelector('[data-c="extAllowed"]').checked, door: c.querySelector('[data-c="door"]').checked, cams: c.querySelector('[data-c="cams"]').checked }).then(function (r) {
+    api('POST', '/api/device', { dev: dev, name: c.querySelector('[data-f="name"]').value, set: set, closedAllowed: c.querySelector('[data-c="closedAllowed"]').checked, extAllowed: c.querySelector('[data-c="extAllowed"]').checked, door: c.querySelector('[data-c="door"]').checked, notify: c.querySelector('[data-c="notify"]').checked, cams: c.querySelector('[data-c="cams"]').checked }).then(function (r) {
       delete tvDirty[dev];
       S.devices = r.devices; renderTvs();
       flash('tvmsg-' + dev, '<span class="okmsg">Сохранено</span>', 3000);
@@ -789,6 +813,7 @@ $('peerBox').addEventListener('click', function (e) {
 
 function load() {
   if (!$('doorBody').classList.contains('hidden')) { doorLoad(); }
+  if (!$('ntfBody').classList.contains('hidden')) { ntfLoad(); }
   return api('GET', '/api/status').then(function (s) { S = s; PL = s.pl || 0; renderStatus(); });
 }
 // После «Сохранить» сервер качает заново — обновляем состояние, пока не закончит
@@ -1164,6 +1189,53 @@ $('doorSnap').addEventListener('click', function () {
   });
 });
 try { if (localStorage.getItem('arctv.doorOpen')) { doorFold(true); } } catch (e) {}
+
+// ----- уведомления (1.0.9) -----
+var NTF = null, NTF_ST = null;
+function ntfFold(open) {
+  $('ntfBody').classList.toggle('hidden', !open);
+  $('ntfArr').textContent = open ? '▾' : '▸';
+  try { localStorage.setItem('arctv.ntfOpen', open ? '1' : ''); } catch (e) {}
+  if (open && SESSION && SESSION.logged) { ntfLoad(); }
+}
+$('ntfHead').addEventListener('click', function () { ntfFold($('ntfBody').classList.contains('hidden')); });
+function ntfRender() {
+  var st = NTF_ST || {}, tvs = (S && S.devices || []).filter(function (x) { return x.notify === true && x.allowed; }).length;
+  $('ntfSum').innerHTML = ' · телевизоров: ' + tvs;
+  $('ntfState').innerHTML = 'Телевизоров с флажком «Уведомления»: <b>' + tvs + '</b> · последнее: ' +
+    (st.lastAt ? doorTime(st.lastAt) + ' — ' + esc(st.lastText || '') : '—');
+  var host = st.host || '9a2b6b82-arctv', url = 'http://' + host + ':8090/notify?key=' + (st.key || '');
+  $('ntfYaml1').value = '# ArcTV: уведомления на телевизорах (служба notify.arctv)\nnotify:\n  - platform: rest\n    name: arctv\n    resource: !secret arctv_notify_url\n    method: POST_JSON\n    title_param_name: title\n    timeout: 5';
+  $('ntfYamlS').value = '# ArcTV notify URL with key (used in includes/packages/arctv.yaml)\narctv_notify_url: "' + url + '"';
+  $('ntfYaml2').value = '- action: notify.arctv\n  data:\n    message: "Стиральная машина закончила"\n  continue_on_error: true';
+}
+function ntfLoad() {
+  return Promise.all([api('GET', '/api/settings'), api('GET', '/api/notify/status')]).then(function (r) {
+    NTF = r[0].values.NOTIFY || { speed: 4 }; NTF_ST = r[1];
+    var f = $('ntfForm');
+    if (!f.getAttribute('data-dirty')) { f.elements.speed.value = NTF.speed || 4; }
+    ntfRender();
+  }).catch(function (e) { flash('ntfMsg', 'Ошибка: ' + esc(e.message)); });
+}
+$('ntfForm').addEventListener('input', function () { $('ntfForm').setAttribute('data-dirty', '1'); });
+$('ntfForm').addEventListener('submit', function (e) {
+  e.preventDefault();
+  var f = e.target;
+  api('POST', '/api/settings', { NOTIFY: { speed: f.elements.speed.value } }).then(function () {
+    f.removeAttribute('data-dirty');
+    flash('ntfMsg', '<span class="okmsg">Сохранено</span>', 3000);
+    return ntfLoad();
+  }).catch(function (err) { flash('ntfMsg', 'Ошибка: ' + esc(err.message)); });
+});
+$('ntfTest').addEventListener('click', function () {
+  var t = $('ntfText').value.trim();
+  if (!t) { flash('ntfTestMsg', 'Впишите текст'); return; }
+  api('POST', '/api/notify/test', { message: t }).then(function (st) {
+    NTF_ST = Object.assign(NTF_ST || {}, st); ntfRender();
+    flash('ntfTestMsg', '<span class="okmsg">Отправлено на телевизоры</span>', 4000);
+  }).catch(function (err) { flash('ntfTestMsg', 'Ошибка: ' + esc(err.message)); });
+});
+try { if (localStorage.getItem('arctv.ntfOpen')) { ntfFold(true); } } catch (e) {}
 
 // ----- камеры (0.8.1) -----
 var CAMS = null, CAMS_DIRTY = false;   // rows: сохранённые камеры первыми (их порядок = порядок на ТВ), затем остальные из HA
