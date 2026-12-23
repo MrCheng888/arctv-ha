@@ -107,6 +107,9 @@
       },
       "to_menu": {
         "name": "To menu"
+      },
+      "start_app": {
+        "name": "Start ArcTV"
       }
     }
   },

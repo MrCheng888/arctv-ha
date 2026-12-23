@@ -107,6 +107,9 @@
       },
       "to_menu": {
         "name": "В меню"
+      },
+      "start_app": {
+        "name": "Запустить ArcTV"
       }
     }
   },

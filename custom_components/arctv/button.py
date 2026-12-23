@@ -17,7 +17,7 @@ BUTTONS = {"ch_next": ("chnext", "mdi:skip-next-circle-outline"), "ch_prev": ("c
 
 async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     c = entry.runtime_data
-    add_tvs_when_new(entry, c, async_add_entities, lambda tv: [ArcTVButton(c, tv, k) for k in BUTTONS])
+    add_tvs_when_new(entry, c, async_add_entities, lambda tv: [ArcTVButton(c, tv, k) for k in BUTTONS] + [ArcTVStartApp(c, tv)])
 
 
 class ArcTVButton(ArcTVTvEntity, ButtonEntity):
@@ -34,3 +34,28 @@ class ArcTVButton(ArcTVTvEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         await send_command(self.coordinator, self.tv_id, self._cmd)
+
+
+class ArcTVStartApp(ArcTVTvEntity, ButtonEntity):
+    """«Запустить ArcTV» (1.1.5): у медиаплеера в карточке HA одна кнопка питания — у включённого телевизора она
+    выключает, а запустить приложение нечем (замечание пользователя 24.12). Кнопка: телевизор выключен — включить
+    и запустить; включён — запустить. Только Tizen с объектом питания («Настроить»)."""
+    _domain = "button"
+    _attr_icon = "mdi:television-play"
+
+    def __init__(self, coordinator, tv) -> None:
+        super().__init__(coordinator, tv, "start_app")
+
+    @property
+    def available(self) -> bool:
+        t = self.tv
+        power = (getattr(self.coordinator, "power", None) or {}).get(self.tv_id)
+        return super().available and bool(power) and "orsay" not in str(t.get("ver") or "").lower()
+
+    async def async_press(self) -> None:
+        from homeassistant.helpers import entity_registry as er
+        from .const import DOMAIN
+        ent = er.async_get(self.hass).async_get_entity_id("media_player", DOMAIN, f"{self.tv_id}_player")
+        if not ent:
+            return
+        await self.hass.services.async_call("media_player", "turn_on", {"entity_id": ent}, blocking=True)
