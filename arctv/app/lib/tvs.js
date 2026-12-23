@@ -107,7 +107,8 @@ function list() {
   return store.listDevices().filter((d) => d.allowed).map((d) => {
     account(d.id, now);
     const x = T[d.id] || {}, v = x.v || {}, on = online(d.id, now) && !v.sleep;
-    const lag = on && v.mode === 'archive' ? v.lag || 0 : null;
+    // отставание: эфир — 0 (1.0.18: было «неизвестно»), архив — минуты, меню / выключен — нет значения
+    const lag = on && v.mode === 'archive' ? v.lag || 0 : on && v.mode === 'live' ? 0 : null;
     return {
       id: d.id, name: d.name || d.model || d.id, model: d.model || '', online: on,
       scr: on ? (v.scr || '') : '', mode: on ? (v.mode || 'stop') : 'stop', paused: on && !!v.paused,
