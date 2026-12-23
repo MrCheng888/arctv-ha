@@ -49,7 +49,8 @@ function account(dev, now) {
     x.day = day; x.today = 0; x.accAt = now; save();
     return;
   }
-  if (x.accAt && watching(x, dev, x.accAt)) { x.today = (x.today || 0) + Math.max(0, Math.min(now - x.accAt, 120000)); }
+  // состояние ТВ — в x.v (1.0.14: проверялось x — время не копилось)
+  if (x.accAt && watching(x.v, dev, x.accAt)) { x.today = (x.today || 0) + Math.max(0, Math.min(now - x.accAt, 120000)); }
   x.accAt = now;
 }
 
