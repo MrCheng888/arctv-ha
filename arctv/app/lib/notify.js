@@ -43,7 +43,16 @@ function clean(t) {
   return plainSymbols(String(t == null ? '' : t)).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_LEN);
 }
 
-// От HA: {message, title?}. Заголовок, если пришёл, — перед текстом через «: »
+// Цвет (1.0.19, решено пользователем 23.12): по умолчанию — обычное (белая рамка); только из этого списка,
+// иначе — обычное. Можно {color} или {data: {color}} (служба notify.arctv на платформе rest передаёт data)
+const COLORS = ['red', 'yellow', 'green', 'blue'];
+function color(b) {
+  let c = b.color != null ? b.color : (b.data && typeof b.data === 'object' ? b.data.color : '');
+  c = String(c || '').trim().toLowerCase();
+  return COLORS.indexOf(c) >= 0 ? c : '';
+}
+
+// От HA: {message, title?, color?}. Заголовок, если пришёл, — перед текстом через «: »
 // to — номера телевизоров (из интеграции HA: уведомление на один ТВ); нет — всем с флажком
 function add(b, to) {
   b = b || {};
@@ -53,7 +62,7 @@ function add(b, to) {
   if (!text) { return { ok: false, error: 'Нет текста (message)' }; }
   prune();
   lastId++; lastAt = Date.now(); lastText = text;
-  items.push({ id: lastId, at: lastAt, text, to: Array.isArray(to) && to.length ? to.map(String) : null });
+  items.push({ id: lastId, at: lastAt, text, color: color(b), to: Array.isArray(to) && to.length ? to.map(String) : null });
   if (items.length > MAX_ITEMS) { items = items.slice(-MAX_ITEMS); }
   log(text.length > 80 ? text.slice(0, 80) + '…' : text);
   if (onNew) { setImmediate(onNew); }
@@ -64,11 +73,11 @@ function add(b, to) {
 function view(dev) {
   prune();
   const on = store.notifyAllowed(dev);
-  return { nid: lastId, notes: items.filter((x) => (x.to ? x.to.indexOf(dev) >= 0 : on)).map((x) => ({ id: x.id, at: x.at, text: x.text })), nspeed: speed() };
+  return { nid: lastId, notes: items.filter((x) => (x.to ? x.to.indexOf(dev) >= 0 : on)).map((x) => (x.color ? { id: x.id, at: x.at, text: x.text, color: x.color } : { id: x.id, at: x.at, text: x.text })), nspeed: speed() };
 }
 
 function status() {
   return { lastAt, lastText, speed: speed() };
 }
 
-module.exports = { clean, add, view, status, speed, setOnNew: (f) => { onNew = f; }, KEEP_MS };
+module.exports = { COLORS, clean, add, view, status, speed, setOnNew: (f) => { onNew = f; }, KEEP_MS };

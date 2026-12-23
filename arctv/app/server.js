@@ -250,7 +250,8 @@ async function route(req, res) {
   // Для страницы сервера: проверка — текст на телевизоры с флажком «Уведомления»
   if (p === '/api/notify/test' && m === 'POST') {
     if (!authorized(req)) { needAuth(res); return; }
-    const r = notify.add({ message: (await readBody(req, 16 * 1024)).message });
+    const tb = await readBody(req, 16 * 1024);
+    const r = notify.add({ message: tb.message, color: tb.color });
     send(res, r.ok ? 200 : 400, Object.assign(r, notify.status()));
     return;
   }

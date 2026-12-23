@@ -46,8 +46,10 @@ class ArcTVApi:
                 raise ArcTVError(f"{r.status}: {text[:200]}")
             return await r.json(content_type=None)
 
-    async def notify(self, message: str, title: str | None = None, dev: str | None = None) -> None:
+    async def notify(self, message: str, title: str | None = None, dev: str | None = None, color: str | None = None) -> None:
         body: dict[str, Any] = {"message": message}
+        if color:
+            body["color"] = color
         if title:
             body["title"] = title
         if dev:

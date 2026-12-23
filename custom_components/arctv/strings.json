@@ -95,5 +95,35 @@
         "name": "Notification to all TVs"
       }
     }
+  },
+  "services": {
+    "send_message": {
+      "name": "Send notification",
+      "description": "Show a line at the bottom of the TV screen; with a color — colored frame and background (for important messages).",
+      "fields": {
+        "message": {
+          "name": "Message",
+          "description": "Text of the notification."
+        },
+        "title": {
+          "name": "Title",
+          "description": "Optional, shown before the text."
+        },
+        "color": {
+          "name": "Color",
+          "description": "Frame color. Without it — the usual white frame."
+        }
+      }
+    }
+  },
+  "selector": {
+    "color": {
+      "options": {
+        "red": "Red",
+        "yellow": "Yellow",
+        "green": "Green",
+        "blue": "Blue"
+      }
+    }
   }
 }

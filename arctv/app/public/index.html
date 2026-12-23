@@ -269,13 +269,14 @@ input[readonly] { opacity: .6; }
   <section>
     <h2 class="fold" id="ntfHead"><span class="arr2" id="ntfArr">▸</span>Уведомления<span id="ntfSum" class="muted"></span></h2>
     <div id="ntfBody" class="hidden">
-    <p class="sub">Текст из Home Assistant (служба <code>notify.arctv</code>) — строкой внизу экрана поверх любого экрана на телевизорах с флажком «Уведомления» в карточке телевизора. Короткий текст виден 10 секунд; длинный медленно прокручивается до конца. Несколько уведомлений — по очереди. Пока открыта нижняя панель плеера, строка над ней. Выключенный в этот момент телевизор уведомление не покажет и после включения. Работает только в дополнении Home Assistant (на запасном сервере — нет).</p>
+    <p class="sub">Текст из Home Assistant (служба <code>notify.arctv</code>) — строкой внизу экрана поверх любого экрана на телевизорах с флажком «Уведомления» в карточке телевизора. Короткий текст виден 10 секунд; длинный медленно прокручивается до конца. Несколько уведомлений — по очереди. Обычное — белым в белой рамке; с параметром <code>color</code> (<code>red</code>, <code>yellow</code>, <code>green</code>, <code>blue</code>) — рамка и фон этого цвета, для важного (приложение 1.0.19+). Пока открыта нижняя панель плеера, строка над ней. Выключенный в этот момент телевизор уведомление не покажет и после включения. Работает только в дополнении Home Assistant (на запасном сервере — нет).</p>
     <div id="ntfState" class="hint" style="margin-bottom:10px"></div>
     <form class="grid" id="ntfForm" autocomplete="off">
       <label>Скорость прокрутки, символов в секунду <input type="number" name="speed" min="2" max="8" step="1"><div class="hint">2–8, обычно 4. Только для длинного текста, который не помещается в строку.</div></label>
       <div class="row wide"><button class="primary" type="submit">Сохранить</button><span id="ntfMsg" class="muted"></span></div>
     </form>
     <div class="row" style="margin-top:10px"><input type="text" id="ntfText" maxlength="500" style="flex:1" value="Проверка уведомления: строка внизу экрана ArcTV">
+      <select id="ntfColor" title="Цвет рамки (1.0.19)"><option value="">обычное</option><option value="red">красное</option><option value="yellow">жёлтое</option><option value="green">зелёное</option><option value="blue">синее</option></select>
       <button type="button" id="ntfTest">Проверить на телевизорах</button><span id="ntfTestMsg" class="muted"></span></div>
     <details style="margin-top:16px">
       <summary style="cursor:pointer;font-weight:600">Информация: что настроить в Home Assistant</summary>
@@ -284,7 +285,7 @@ input[readonly] { opacity: .6; }
       <div class="hint">2) Строка для <code>/config/secrets.yaml</code> (ключ тот же, что у домофона; не пишите его в другие файлы HA):</div>
       <textarea id="ntfYamlS" rows="2" readonly></textarea>
       <div class="hint">3) В автоматизации или скрипте:</div>
-      <textarea id="ntfYaml2" rows="4" readonly></textarea>
+      <textarea id="ntfYaml2" rows="13" readonly></textarea>
     </details>
     </div>
   </section>
@@ -1207,7 +1208,7 @@ function ntfRender() {
   var host = st.host || '9a2b6b82-arctv', url = 'http://' + host + ':8090/notify?key=' + (st.key || '');
   $('ntfYaml1').value = '# ArcTV: уведомления на телевизорах (служба notify.arctv)\nnotify:\n  - platform: rest\n    name: arctv\n    resource: !secret arctv_notify_url\n    method: POST_JSON\n    title_param_name: title\n    timeout: 5';
   $('ntfYamlS').value = '# ArcTV notify URL with key (used in includes/packages/arctv.yaml)\narctv_notify_url: "' + url + '"';
-  $('ntfYaml2').value = '- action: notify.arctv\n  data:\n    message: "Стиральная машина закончила"\n  continue_on_error: true';
+  $('ntfYaml2').value = '- action: notify.arctv\n  data:\n    message: "Стиральная машина закончила"\n  continue_on_error: true\n\n# С цветом (1.0.19) — служба интеграции ArcTV:\n- action: arctv.send_message\n  target:\n    entity_id: notify.arctv_server_notification_to_all_tvs\n  data:\n    message: "Протечка воды в ванной!"\n    color: red\n  continue_on_error: true';
 }
 function ntfLoad() {
   return Promise.all([api('GET', '/api/settings'), api('GET', '/api/notify/status')]).then(function (r) {
@@ -1230,7 +1231,7 @@ $('ntfForm').addEventListener('submit', function (e) {
 $('ntfTest').addEventListener('click', function () {
   var t = $('ntfText').value.trim();
   if (!t) { flash('ntfTestMsg', 'Впишите текст'); return; }
-  api('POST', '/api/notify/test', { message: t }).then(function (st) {
+  api('POST', '/api/notify/test', { message: t, color: $('ntfColor').value }).then(function (st) {
     NTF_ST = Object.assign(NTF_ST || {}, st); ntfRender();
     flash('ntfTestMsg', '<span class="okmsg">Отправлено на телевизоры</span>', 4000);
   }).catch(function (err) { flash('ntfTestMsg', 'Ошибка: ' + esc(err.message)); });

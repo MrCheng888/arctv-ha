@@ -61,6 +61,17 @@ ArcTV («Наталкин Кинозал») — IPTV-приложение для
     message: "Стиральная машина закончила"
 ```
 
+Уведомление в цвете (1.0.19; приложение на ТВ 1.0.19+) — служба интеграции `arctv.send_message`, цель — те же объекты уведомлений. `color`: `red`, `yellow`, `green`, `blue` — рамка и тёмный фон этого цвета; без `color` — обычное (белым в белой рамке). Короткий текст — по центру строки.
+
+```yaml
+- action: arctv.send_message
+  target:
+    entity_id: notify.arctv_server_notification_to_all_tvs
+  data:
+    message: "Протечка воды в ванной!"
+    color: red
+```
+
 ### Журнал и история (в `configuration.yaml`)
 
 - **Журнал активности** — без шумных сущностей (`logbook: exclude: entity_globs`): `sensor.arctv_*_channel`,

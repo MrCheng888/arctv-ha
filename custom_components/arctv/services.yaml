@@ -1,0 +1,25 @@
+send_message:
+  target:
+    entity:
+      integration: arctv
+      domain: notify
+  fields:
+    message:
+      required: true
+      example: "Протечка воды в ванной!"
+      selector:
+        text:
+    title:
+      required: false
+      selector:
+        text:
+    color:
+      required: false
+      selector:
+        select:
+          translation_key: color
+          options:
+            - red
+            - yellow
+            - green
+            - blue
