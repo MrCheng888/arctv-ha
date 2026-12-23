@@ -24,14 +24,13 @@ class ArcTVConfigFlow(ConfigFlow, domain=DOMAIN):
             url = user_input[CONF_URL].strip().rstrip("/")
             key = (user_input.get(CONF_KEY) or "").strip()
             try:
-                data = await ArcTVApi(self.hass, url, key).state()
-                ver = (data.get("server") or {}).get("version", "")
+                await ArcTVApi(self.hass, url, key).state()
             except ArcTVError as err:
                 errors["base"] = "replica" if str(err).startswith("409") else "auth" if str(err).startswith("403") else "cannot_connect"
             except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
                 errors["base"] = "cannot_connect"
             else:
-                return self.async_create_entry(title=f"ArcTV {ver}".strip(), data={CONF_URL: url, CONF_KEY: key})
+                return self.async_create_entry(title="ArcTV", data={CONF_URL: url, CONF_KEY: key})
         schema = vol.Schema({
             vol.Required(CONF_URL, default=(user_input or {}).get(CONF_URL, DEFAULT_URL)): str,
             vol.Optional(CONF_KEY, default=""): str,
