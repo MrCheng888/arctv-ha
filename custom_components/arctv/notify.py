@@ -26,6 +26,7 @@ async def _send(coordinator, message: str, title: str | None, dev: str | None) -
 
 class ArcTVNotifyAll(ArcTVServerEntity, NotifyEntity):
     _domain = "notify"
+    _attr_entity_registry_visible_default = False   # скрыт: только для автоматизаций (1.0.18)
     def __init__(self, coordinator) -> None:
         super().__init__(coordinator, "notify_all")
 
@@ -35,6 +36,7 @@ class ArcTVNotifyAll(ArcTVServerEntity, NotifyEntity):
 
 class ArcTVNotifyTv(ArcTVTvEntity, NotifyEntity):
     _domain = "notify"
+    _attr_entity_registry_visible_default = False
     def __init__(self, coordinator, tv) -> None:
         super().__init__(coordinator, tv, "notify")
 

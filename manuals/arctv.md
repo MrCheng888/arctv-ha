@@ -36,18 +36,20 @@ ArcTV («Наталкин Кинозал») — IPTV-приложение для
 | Канал | `sensor.arctv_spalnia_channel` | «5 Первый» |
 | Передача | `sensor.arctv_spalnia_program` | по программе передач; в архиве — в месте просмотра |
 | Режим | `sensor.arctv_spalnia_mode` | off / menu / cams / live / archive / paused |
-| Отставание от эфира | `sensor.arctv_spalnia_behind_live` | мин, только в архиве |
+| Отставание от эфира | `sensor.arctv_spalnia_behind_live` | мин; эфир — 0, меню / выключен — нет значения |
 | Время просмотра за сегодня | `sensor.arctv_spalnia_watch_time_today` | мин, с полуночи; в долгосрочной статистике |
 | На связи | `binary_sensor.arctv_spalnia_online` | телевизор включён и держит связь с сервером |
 | Сервер (диагностика) | `sensor.arctv_spalnia_server` | основной / запасной |
 | Версия приложения (диагностика) | `sensor.arctv_spalnia_app_version` | |
 | Последняя связь (диагностика) | `sensor.arctv_spalnia_last_seen` | до минуты |
-| Уведомление | `notify.arctv_spalnia_notification` | строка внизу экрана на этом ТВ |
+| Уведомление (скрытый объект) | `notify.arctv_spalnia_notification` | строка внизу экрана на этом ТВ; эмодзи сервер заменяет простыми символами или вырезает |
 
 Сервер: `sensor.arctv_server_server_version`, `sensor.arctv_server_nas_version`, `sensor.arctv_server_playlist_updated`,
 `sensor.arctv_server_program_guide_updated`, `sensor.arctv_server_channels`, `sensor.arctv_server_last_sync_to_nas`,
 `binary_sensor.arctv_server_update_error` (текст — в атрибуте `error`), `binary_sensor.arctv_server_nas_online`,
-`notify.arctv_server_notification_to_all_tvs` (на все ТВ с флажком «Уведомления» на странице сервера).
+`notify.arctv_server_notification_to_all_tvs` (на все ТВ с флажком «Уведомления» на странице сервера; скрытый объект).
+
+Уведомления — скрытые объекты: на странице устройства их нет, в автоматизациях работают. Показывается только пришедшее, когда приложение на экране; пришедшее, пока ТВ выключен или приложение скрыто, — не показывается.
 
 Пример уведомления:
 

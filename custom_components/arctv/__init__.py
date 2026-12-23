@@ -33,6 +33,11 @@ def _migrate_entity_ids(hass: HomeAssistant, entry: ConfigEntry) -> None:
         if reg.async_get(new_id) is None:
             reg.async_update_entity(ent.entity_id, new_entity_id=new_id)
             _LOGGER.info("ArcTV: %s → %s", ent.entity_id, new_id)
+    # 1.0.18: уведомления — скрытые объекты (карточка «Уведомители» на странице ТВ не нужна); скрываем один раз — если пользователь покажет сам, не трогаем
+    for ent in er.async_entries_for_config_entry(reg, entry.entry_id):
+        if ent.domain == "notify" and ent.hidden_by is None and not ent.options.get(DOMAIN, {}).get("hidden_once"):
+            reg.async_update_entity(ent.entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION)
+            reg.async_update_entity_options(ent.entity_id, DOMAIN, {"hidden_once": True})
 
 
 def _tv_id(device: dr.DeviceEntry) -> str | None:
