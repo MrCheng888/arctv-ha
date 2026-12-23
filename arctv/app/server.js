@@ -519,6 +519,7 @@ async function route(req, res) {
       const doorWas = JSON.stringify(store.getSettings().DOOR);
       store.saveSettings(b, +b.pl || id);
       if (JSON.stringify(store.getSettings().DOOR) !== doorWas) { door.check(); }   // домофон включили — вдруг вызов уже идёт
+      if (b.HOLIDAYS) { door.bump(); }   // календарь праздников изменён — телевизоры заберут сразу (1.0.18, holAt в ответе домофона)
       // удалённые плейлисты: их настройки, Избранное, сохранения и файлы
       const idsAfter = new Set(store.getSettings().SOURCES.map((x) => x.id));
       for (const old of idsBefore) { if (!idsAfter.has(old)) { store.dropPl(old); cache.forget(old); } }

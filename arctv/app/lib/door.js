@@ -6,6 +6,7 @@
 const crypto = require('crypto');
 const store = require('./store');
 const notify = require('./notify');
+const holidays = require('./holidays');
 const tvs = require('./tvs');   // уведомления (1.0.9) идут по тому же ожидающему запросу
 
 const BASE = process.env.HA_API_URL || 'http://supervisor/core/api';
@@ -128,7 +129,7 @@ function keyOk(k) { const c = cfg(); return !!(c.key && k && String(k) === c.key
 function view(dev) {
   const show = enabled() && store.doorAllowed(dev);
   return Object.assign({ seq: S.seq, active: show && S.active, ringAt: S.ringAt, status: S.status, statusAt: S.statusAt, on: show, fps: fps(), now: Date.now() },
-    notify.view(dev));
+    notify.view(dev), { holAt: (store.getSettings()._holAt || 0) + holidays.REV });   // праздники — сразу на ТВ (1.0.18)
 }
 
 // Ожидающий запрос: ответ сразу, если у телевизора старый seq, иначе — при изменении или через 25 с
@@ -187,4 +188,4 @@ function status() {
     tvs: waiters.length, key: key(), host: process.env.HOSTNAME || '' };   // в HA имя контейнера = имя дополнения (9a2b6b82-arctv)
 }
 
-module.exports = { event, ring, end, wait, view, command, snapshot, check, status, keyOk, key, frame: () => (S.active ? S.frame : null), S };
+module.exports = { bump, event, ring, end, wait, view, command, snapshot, check, status, keyOk, key, frame: () => (S.active ? S.frame : null), S };
