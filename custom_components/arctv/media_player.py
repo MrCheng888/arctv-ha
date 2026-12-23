@@ -25,13 +25,20 @@ from homeassistant.components.media_player import (
     MediaPlayerState,
     MediaType,
 )
+import asyncio
+import logging
+
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import ArcTVConfigEntry
+from .const import TIZEN_APP_ID
 from .entity import ArcTVTvEntity, add_tvs_when_new, send_command, tv_mode
+
+_LOGGER = logging.getLogger(__name__)
+OFF_STATES = ("off", "standby", "unavailable", "unknown")
 
 ROOT = "arctv://root"
 GROUP = "arctv://g/"     # + номер группы
@@ -64,7 +71,7 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
             # 1.1.3: приложение не запущено, но сам телевизор включён (по объекту питания) — «вкл»: иначе HA
             # прячет громкость в карточке (замечание пользователя 24.12)
             ps = self._pstate()
-            if ps and ps.state not in ("off", "standby", "unavailable", "unknown"):
+            if ps and ps.state not in OFF_STATES:
                 return MediaPlayerState.ON
             return MediaPlayerState.OFF
         if m == "paused":
@@ -202,8 +209,46 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
             raise HomeAssistantError(f"ArcTV: объект питания {ent} не найден")
         await self.hass.services.async_call("media_player", service, {"entity_id": ent, **data}, blocking=True)
 
+    def _tizen(self) -> bool:
+        """Tizen (не Orsay) — приложение можно запустить через интеграцию Samsung."""
+        return "orsay" not in str(self.tv.get("ver") or "").lower()
+
     async def async_turn_on(self) -> None:
-        await self._power_call("turn_on")
+        """Включить (1.1.4): выключен — включить (Samsung; Tizen — Wake on LAN через автоматизацию) и на Tizen
+        запустить ArcTV; уже включён, а ArcTV не запущено — только запустить (просьба пользователя 24.12).
+        Ожидание и запуск — в фоне: кнопка в HA не висит, пока телевизор просыпается."""
+        s = self._pstate()
+        was_off = s is None or s.state in OFF_STATES
+        if was_off:
+            await self._power_call("turn_on")
+        if self._tizen() and not self.tv.get("online"):
+            self.hass.async_create_background_task(self._start_app(was_off), "arctv_start_app")
+
+    async def _start_app(self, was_off: bool) -> None:
+        if was_off:
+            for _ in range(45):   # ждём, пока Samsung увидит включённый телевизор (WOL + загрузка)
+                await asyncio.sleep(1)
+                s = self._pstate()
+                if s and s.state not in OFF_STATES:
+                    break
+            else:
+                _LOGGER.info("ArcTV: %s не включился за 45 с — приложение не запускаем", self.tv.get("name"))
+                return
+            await asyncio.sleep(4)   # телевизор ещё загружает домашний экран
+        try:
+            await self._launch_app()
+        except HomeAssistantError as err:
+            _LOGGER.warning("%s", err)
+
+    async def _launch_app(self) -> None:
+        for attempt in range(3):
+            try:
+                await self._power_call("play_media", media_content_type="app", media_content_id=TIZEN_APP_ID)
+                return
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("ArcTV: запуск приложения, попытка %s: %s", attempt + 1, err)
+                await asyncio.sleep(3)
+        raise HomeAssistantError("ArcTV: не удалось запустить приложение на телевизоре")
 
     async def async_turn_off(self) -> None:
         await self._power_call("turn_off")
