@@ -18,9 +18,27 @@ function log() { try { require('./cache').log.apply(null, ['Уведомлени
 
 function prune() { const t = Date.now() - KEEP_MS; items = items.filter((x) => x.at >= t); }
 
-// Текст в одну строку: переводы строк и табуляции — пробелы, без управляющих символов
+// Эмодзи (1.0.16): Orsay рисует их квадратиками, а Tizen не показывает строку с ними вовсе (проверено 23.12).
+// Частые — заменяем простыми символами, которые есть в шрифтах телевизоров; остальные эмодзи вырезаем.
+const EMOJI_MAP = [
+  [/[\u2764\u2763\u{1F493}-\u{1F49F}\u{1F5A4}\u{1F90D}\u{1F90E}\u{1F9E1}\u{1FA75}-\u{1FA77}]/gu, '\u2665'],   // сердца → ♥
+  [/[\u2705\u2714\u2611]/gu, '\u2713'],                              // ✅ ✔ ☑ → ✓
+  [/[\u274C\u274E\u2716]/gu, '\u2717'],                              // ❌ ❎ ✖ → ✗
+  [/[\u2B50\u{1F31F}\u{1F320}]/gu, '\u2605'],                         // ⭐ 🌟 🌠 → ★
+  [/[\u{1F600}-\u{1F60A}\u{1F60D}\u{1F642}\u{1F643}\u{1F917}\u{1F970}\u{1F60C}]/gu, '\u263A'],  // улыбки → ☺
+  [/[\u{1F31E}\u{1F324}]/gu, '\u2600'],                                // 🌞 🌤 → ☀
+  [/[\u2614\u{1F302}]/gu, '\u2602'],                                   // ☔ 🌂 → ☂
+  [/[\u{1F3B5}\u{1F3B6}]/gu, '\u266A'],                                // 🎵 🎶 → ♪
+];
+function plainSymbols(t) {
+  for (const [re, to] of EMOJI_MAP) { t = t.replace(re, to); }
+  // остальное: всё вне основной плоскости (U+10000+: смайлы, пиктограммы, флаги), селекторы вида, ZWJ, «клавиша»
+  return t.replace(/[\u{10000}-\u{10FFFF}]/gu, '').replace(/[\uFE0E\uFE0F\u200D\u20E3]/g, '');
+}
+
+// Текст в одну строку: переводы строк и табуляции — пробелы, без управляющих символов, эмодзи — простыми символами
 function clean(t) {
-  return String(t == null ? '' : t).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_LEN);
+  return plainSymbols(String(t == null ? '' : t)).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_LEN);
 }
 
 // От HA: {message, title?}. Заголовок, если пришёл, — перед текстом через «: »
@@ -51,4 +69,4 @@ function status() {
   return { lastAt, lastText, speed: speed() };
 }
 
-module.exports = { add, view, status, speed, setOnNew: (f) => { onNew = f; }, KEEP_MS };
+module.exports = { clean, add, view, status, speed, setOnNew: (f) => { onNew = f; }, KEEP_MS };
