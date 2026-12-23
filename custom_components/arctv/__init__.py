@@ -41,6 +41,11 @@ def _migrate_entity_ids(hass: HomeAssistant, entry: ConfigEntry) -> None:
             reg.async_update_entity(ent.entity_id, hidden_by=None)
 
 
+async def _options_changed(hass: HomeAssistant, entry: ArcTVConfigEntry) -> None:
+    """Изменили «Настроить» (питание телевизоров) — перезагрузить интеграцию."""
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
 def _tv_id(device: dr.DeviceEntry) -> str | None:
     for dom, ident in device.identifiers:
         if dom == DOMAIN:
@@ -54,6 +59,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry) -> boo
     coordinator = ArcTVCoordinator(hass, api)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
+    coordinator.power = dict(entry.options.get("power") or {})   # 1.1.1: питание ТВ — объект другой интеграции
+    entry.async_on_unload(entry.add_update_listener(_options_changed))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     # Телевизор удалён или запрещён на сервере — убрать его устройство (и сущности) из HA.

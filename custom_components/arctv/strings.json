@@ -139,5 +139,13 @@
         "blue": "Blue"
       }
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "TV power",
+        "description": "Pick each TV's entity from the Samsung Smart TV integration to get Turn on / Turn off on the ArcTV media player (commands go to that entity). Empty — no power buttons."
+      }
+    }
   }
 }

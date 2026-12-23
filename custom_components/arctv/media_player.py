@@ -8,6 +8,7 @@
 - «Обзор медиа» — группы и каналы этого телевизора (как на экране, без закрытых групп), нажатие включает канал;
 - play_media: канал по номеру или названию (media_content_type: channel, media_content_id: «206» или «HGTV»).
 Следующий / предыдущий канал, «В эфир», «В меню» — отдельные кнопки (button.py).
+Включить / выключить — если в «Настроить» выбран объект телевизора из другой интеграции (Samsung): команда уходит ему.
 """
 from __future__ import annotations
 
@@ -69,11 +70,17 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
         return tv_mode(self.tv) in ("live", "archive", "paused") and bool(self.tv.get("ch"))
 
     @property
+    def _power(self) -> str | None:
+        """Объект питания телевизора из другой интеграции («Настроить», 1.1.1) или None."""
+        return (getattr(self.coordinator, "power", None) or {}).get(self.tv_id)
+
+    @property
     def supported_features(self) -> F:
         t = self.tv
+        base = F.TURN_ON | F.TURN_OFF if self._power else F(0)
         if not (t.get("online") and t.get("ctl")):
-            return F(0)
-        f = F.PLAY_MEDIA | F.BROWSE_MEDIA
+            return base
+        f = base | F.PLAY_MEDIA | F.BROWSE_MEDIA
         if self._watching():
             f |= F.PAUSE | F.PLAY | F.STOP
             if t.get("arch"):
@@ -140,6 +147,20 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
 
     async def _cmd(self, cmd: str, **args: Any) -> None:
         await send_command(self.coordinator, self.tv_id, cmd, **args)
+
+    async def _power_call(self, service: str) -> None:
+        ent = self._power
+        if not ent:
+            raise HomeAssistantError("ArcTV: для этого телевизора не выбран объект питания (ArcTV → Настроить)")
+        if self.hass.states.get(ent) is None:
+            raise HomeAssistantError(f"ArcTV: объект питания {ent} не найден")
+        await self.hass.services.async_call("media_player", service, {"entity_id": ent}, blocking=True)
+
+    async def async_turn_on(self) -> None:
+        await self._power_call("turn_on")
+
+    async def async_turn_off(self) -> None:
+        await self._power_call("turn_off")
 
     async def async_media_pause(self) -> None:
         await self._cmd("pause")

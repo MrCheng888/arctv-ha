@@ -7,7 +7,9 @@ from typing import Any
 import aiohttp
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.core import callback
+from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
 
 from .const import CONF_KEY, CONF_URL, DEFAULT_URL, DOMAIN
 from .coordinator import ArcTVApi, ArcTVError
@@ -15,6 +17,11 @@ from .coordinator import ArcTVApi, ArcTVError
 
 class ArcTVConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return ArcTVOptionsFlow()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
@@ -36,3 +43,27 @@ class ArcTVConfigFlow(ConfigFlow, domain=DOMAIN):
             vol.Optional(CONF_KEY, default=""): str,
         })
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+
+
+class ArcTVOptionsFlow(OptionsFlow):
+    """«Настроить» (1.1.1): питание телевизора — его объект из другой интеграции (Samsung Smart TV).
+
+    Медиаплеер ArcTV получает «Включить» / «Выключить» и передаёт их этому объекту (включение Tizen по сети —
+    через автоматизацию Samsung «Устройство просят включить» → Wake on LAN). Поле — имя телевизора.
+    """
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        entry = self.config_entry
+        c = getattr(entry, "runtime_data", None)
+        tvs = list(((c.data if c else None) or {}).get("tvs") or [])
+        names = {tv["id"]: (tv.get("name") or tv["id"]) for tv in tvs}
+        cur = dict(entry.options.get("power") or {})
+        if user_input is not None:
+            power = {tid: user_input[n] for tid, n in names.items() if user_input.get(n)}
+            return self.async_create_entry(data={**entry.options, "power": power})
+        fields: dict[Any, Any] = {}
+        for tid, n in names.items():
+            fields[vol.Optional(n, description={"suggested_value": cur.get(tid)})] = EntitySelector(
+                EntitySelectorConfig(domain="media_player")
+            )
+        return self.async_show_form(step_id="init", data_schema=vol.Schema(fields))
