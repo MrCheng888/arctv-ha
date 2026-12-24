@@ -73,9 +73,7 @@ function report(dev, b, ip) {
     chN: ch ? (+ch.n || 0) : 0, chName: ch ? str(ch.name, 80) : '', logo: ch && /^https?:\/\//.test(String(ch.logo || '')) ? str(ch.logo, 500) : '',
     prog: str(b.prog, 200), lag: Math.max(0, Math.round(+b.lag || 0)), srv: b.srv === 'backup' ? 'backup' : 'primary', ver: str(b.ver, 20), sleep: !!b.sleep,
     ps: Math.max(0, Math.round(+b.ps || 0)), pe: Math.max(0, Math.round(+b.pe || 0)), arch: b.arch ? 1 : 0,
-    off: Math.min(0, Math.round(+b.off || 0)), pos: Math.max(0, Math.round(+b.pos || 0)), th: str(b.th, 40),
-    // 1.1.3: диагностика места показа в архиве — [[через с, curMs с, с открытия с, место − начало с, подключение с], …]
-    dg: Array.isArray(b.dg) ? b.dg.slice(0, 10).map((r) => (Array.isArray(r) ? r.slice(0, 6).map((n) => Math.round((+n || 0) * 10) / 10) : [])) : []
+    off: Math.min(0, Math.round(+b.off || 0)), pos: Math.max(0, Math.round(+b.pos || 0)), th: str(b.th, 40)
   };
   const changed = JSON.stringify(v) !== JSON.stringify(x.v);
   x.v = v; x.at = now; x.ip = str(ip, 60);
@@ -148,7 +146,6 @@ function list() {
       // 1.1.1: управление — только приложениям 1.1.1+ (они шлют th); передача и место показа — для ползунка в HA
       ctl: !!v.th, ps: on && v.mode !== 'stop' ? v.ps || 0 : 0, pe: on && v.mode !== 'stop' ? v.pe || 0 : 0,
       arch: on && v.mode !== 'stop' ? v.arch || 0 : 0, off: on && v.mode !== 'stop' ? v.off || 0 : 0, pos: on && v.paused ? v.pos || 0 : 0,
-      dg: on && v.mode === 'archive' ? v.dg || [] : [],
       seen: Math.floor(Math.max(lastWait[d.id] || 0, x.at || 0, d.seen || 0) / 60000) * 60000,   // до минуты (1.0.13): «Последняя связь» меняется раз в минуту
       today: Math.round((x.day === dayKey(now) ? x.today || 0 : 0) / 60000)
     };

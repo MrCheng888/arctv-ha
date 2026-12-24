@@ -62,7 +62,7 @@ class ArcTVTvEntity(CoordinatorEntity[ArcTVCoordinator]):
         self._attr_unique_id = f"{self.tv_id}_{key or 'player'}"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, self.tv_id)}, name=tv.get("name") or self.tv_id, manufacturer="Samsung",
-            model=tv.get("model") or None, sw_version=tv.get("ver") or None, via_device=(DOMAIN, SERVER_ID),
+            model=tv.get("model") or None, sw_version=tv.get("ver") or None,   # связь с сервером — via_device_id в __init__._versions (1.1.21)
         )
 
     @property

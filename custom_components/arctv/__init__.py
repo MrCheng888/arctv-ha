@@ -92,10 +92,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry) -> boo
         if coordinator.server.get("version"):
             vers[SERVER_ID] = coordinator.server.get("version")
         devreg = dr.async_get(hass)
-        for device in dr.async_entries_for_config_entry(devreg, entry.entry_id):
-            v = vers.get(_tv_id(device) or "")
+        devices = dr.async_entries_for_config_entry(devreg, entry.entry_id)
+        server = next((d for d in devices if _tv_id(d) == SERVER_ID), None)
+        for device in devices:
+            tv = _tv_id(device) or ""
+            v = vers.get(tv)
             if v and device.sw_version != v:
                 devreg.async_update_device(device.id, sw_version=v)
+            # телевизор «через» сервер ArcTV (1.1.21: via_device_id вместо устаревшего via_device в DeviceInfo)
+            if server and tv and tv != SERVER_ID and device.via_device_id != server.id:
+                devreg.async_update_device(device.id, via_device_id=server.id)
 
     _versions()
     entry.async_on_unload(coordinator.async_add_listener(_versions))

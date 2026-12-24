@@ -366,8 +366,6 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
     def extra_state_attributes(self) -> dict:
         t = self.tv
         out = {"arctv_mode": tv_mode(t), "lag_minutes": t.get("lag")}
-        if t.get("dg"):
-            out["arctv_diag"] = t["dg"]   # 1.1.3: диагностика места показа в архиве (временно)
         return out
 
     # ----- логотипы (1.1.12): широкие логотипы провайдера HA вписывал в квадрат и обрезал (замечание пользователя
