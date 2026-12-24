@@ -154,6 +154,14 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
         await _svc(hass, "media_player", "turn_on" if on else "turn_off", mp)
         return f"{name}: включаю" if on else f"{name}: выключаю"
     if not tv.get("online"):
+        # 1.2.4: «включи канал …» при выключенном телевизоре — включить (Tizen: питание + запуск ArcTV, как кнопка
+        # «Включить»), дождаться ArcTV на связи и включить канал (просьба пользователя 24.12). Orsay по сети не
+        # включается и приложение на нём не запустить — только сказать.
+        if kind == "channel" and mp and "orsay" not in str(tv.get("ver") or "").lower():
+            what = slots.get("ck", "").split("|", 1)[-1] if slots.get("ck") else (f"канал {_number(slots.get('number'))}" if slots.get("number") is not None else "")
+            await _svc(hass, "media_player", "turn_on", mp)
+            hass.async_create_background_task(_channel_when_online(hass, c, tv_id, dict(slots)), "arctv_voice_channel")
+            return f"{name}: включаю телевизор" + (f", потом {what}" if what else "")
         return f"{name}: ArcTV не запущено"
     if kind == "channel":
         ck, n = slots.get("ck"), _number(slots.get("number"))
@@ -219,6 +227,38 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
             s += f", архив, отставание {lag} мин"
         return s
     return "Не понял команду"
+
+
+async def _channel_when_online(hass: HomeAssistant, c: Any, tv_id: str, slots: dict) -> None:
+    """Ждём, пока ArcTV выйдет на связь (до 90 с), и включаем канал."""
+    from .entity import send_command
+    for _ in range(90):
+        await asyncio.sleep(1)
+        t = c.tv(tv_id) or {}
+        if t.get("online") and t.get("ctl"):
+            break
+    else:
+        _LOGGER.info("ArcTV: %s не вышел на связь за 90 с — канал голосом не включён", tv_id)
+        return
+    want = slots["ck"].split("|", 1)[-1] if slots.get("ck") else ""
+    n = _number(slots.get("number"))
+    for attempt in range(3):   # приложение могло ещё грузиться (экран программы передач) — проверяем и повторяем
+        await asyncio.sleep(3 if attempt == 0 else 6)
+        try:
+            if slots.get("ck"):
+                await send_command(c, tv_id, "ch", ck=slots["ck"])
+            elif n:
+                await send_command(c, tv_id, "ch", n=str(n))
+            else:
+                return
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("ArcTV: канал после включения, попытка %s: %s", attempt + 1, err)
+            continue
+        await asyncio.sleep(5)
+        t = c.tv(tv_id) or {}
+        if t.get("mode") not in (None, "", "stop") and ((want and t.get("chName") == want) or (n and t.get("chN") == n)):
+            return
+    _LOGGER.info("ArcTV: %s — канал после включения не подтвердился", tv_id)
 
 
 class ArcTVHandler(intent.IntentHandler):
