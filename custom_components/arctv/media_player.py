@@ -42,7 +42,12 @@ OFF_STATES = ("off", "standby", "unavailable", "unknown")
 
 ROOT = "arctv://root"
 GROUP = "arctv://g/"     # + номер группы
-CHAN = "arctv://ch/"     # + группа / ключ канала (оба через quote)
+CHAN = "arctv://ch/"     # + группа / ключ канала (оба через quote) — включить эфир
+CHDIR = "arctv://cd/"    # + группа / ключ — папка канала: «Эфир» и дни архива
+DAY = "arctv://day/"     # + группа / ключ / начало дня (с) — передачи дня
+PROG = "arctv://p/"      # + группа / ключ / начало передачи (с) — с начала из архива
+FAV = "Избранное"        # группа «Избранное» на ТВ — список «Источник» (решено пользователем 24.12)
+DAYS = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
@@ -149,6 +154,8 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
         if not (t.get("online") and t.get("ctl")):
             return base
         f = base | F.PLAY_MEDIA | F.BROWSE_MEDIA
+        if self._fav():
+            f |= F.SELECT_SOURCE
         if self._watching():
             f |= F.PAUSE | F.PLAY | F.STOP
             if t.get("arch"):
@@ -205,6 +212,62 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
             return _ts(t["pos"])
         # показ идёт: место(сейчас) = сейчас + off − ps → 0 в момент ps − off (атрибуты не меняются, пока смотрят)
         return _ts(t["ps"] - (t.get("off") or 0))
+
+    # ----- «Источник» — каналы «Избранного» (1.1.9) -----
+
+    def _tree(self) -> list:
+        c = getattr(self.coordinator, "trees", None) or {}
+        return (c.get(self.tv_id) or (0, []))[1]
+
+    def _fav(self) -> list:
+        for g in self._tree():
+            if g.get("name") == FAV:
+                return g.get("ch") or []
+        return []
+
+    @property
+    def source_list(self) -> list[str] | None:
+        fav = self._fav()
+        return [f"{c[0]} {c[1]}" for c in fav] or None
+
+    @property
+    def source(self) -> str | None:
+        cur = self.tv.get("ch") if self._watching() else None
+        return cur if cur and cur in (self.source_list or []) else None
+
+    async def async_select_source(self, source: str) -> None:
+        for c in self._fav():
+            if f"{c[0]} {c[1]}" == source:
+                await self._cmd("ch", ck=c[3], g=FAV)
+                return
+        raise HomeAssistantError(f"ArcTV: нет канала «{source}» в Избранном")
+
+    async def _load_tree(self) -> list:
+        import time
+        data = await self.coordinator.api.tree(self.tv_id)
+        groups = data.get("groups") or []
+        if not hasattr(self.coordinator, "trees"):
+            self.coordinator.trees = {}
+        self.coordinator.trees[self.tv_id] = (time.monotonic(), groups)
+        return groups
+
+    def _handle_coordinator_update(self) -> None:
+        """Список «Избранного» берём с сервера раз в 5 минут (и при каждом «Обзоре медиа»)."""
+        import time
+        t = (getattr(self.coordinator, "trees", None) or {}).get(self.tv_id)
+        if self.tv.get("ctl") and (t is None or time.monotonic() - t[0] > 300) and not getattr(self, "_tree_busy", False):
+            self._tree_busy = True
+
+            async def _go() -> None:
+                try:
+                    await self._load_tree()
+                except Exception:  # noqa: BLE001
+                    pass
+                finally:
+                    self._tree_busy = False
+                    self.async_write_ha_state()
+            self.hass.async_create_background_task(_go(), "arctv_tree")
+        super()._handle_coordinator_update()
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -308,6 +371,11 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
 
     async def async_play_media(self, media_type: str, media_id: str, **kwargs: Any) -> None:
         mid = str(media_id or "").strip()
+        if mid.startswith(PROG):   # передача из архива — с начала (решено пользователем 24.12)
+            g, ck, st = mid[len(PROG):].split("/", 2)
+            await self._cmd("ch", ck=unquote(ck), g=unquote(g) or None)
+            await self._cmd("seek", t=int(st))
+            return
         if mid.startswith(CHAN):
             g, _, ck = mid[len(CHAN):].partition("/")
             await self._cmd("ch", ck=unquote(ck), g=unquote(g) or None)
@@ -322,38 +390,63 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
     # ----- обзор медиа: группы → каналы -----
 
     async def async_browse_media(self, media_content_type: str | None = None, media_content_id: str | None = None) -> BrowseMedia:
-        data = await self.coordinator.api.tree(self.tv_id)
-        groups = data.get("groups") or []
+        """Обзор: группы → каналы → «Эфир» и дни архива → передачи (1.1.9; эфир — с текущего места, передача — с начала)."""
+        from homeassistant.util import dt as dt_util
+        mid = media_content_id or ROOT
         name = self.tv.get("name") or "ArcTV"
-        if media_content_id and media_content_id.startswith(GROUP):
+
+        def node(cid: str, title: str, children=None, *, play=False, expand=True, cls=MediaClass.DIRECTORY, thumb=None, child_cls=None):
+            return BrowseMedia(media_class=cls, media_content_id=cid, media_content_type=MediaType.CHANNEL if play else "",
+                               title=title, can_play=play, can_expand=expand, children=children, thumbnail=thumb,
+                               children_media_class=child_cls)
+
+        if mid.startswith(CHDIR) or mid.startswith(DAY):
+            is_day = mid.startswith(DAY)
+            parts = mid[len(DAY if is_day else CHDIR):].split("/")
+            gq, ckq = parts[0], parts[1]
+            ck = unquote(ckq)
+            data = await self.coordinator.api.progs(ck)
+            progs = data.get("progs") or []
+            title_ch = ck.split("|", 1)[-1]
+            if is_day:
+                d0 = int(parts[2])
+                items = [p for p in progs if d0 <= p[0] < d0 + 86400]
+                kids = [
+                    node(f"{PROG}{gq}/{ckq}/{p[0]}", f"{dt_util.as_local(_ts(p[0])).strftime('%H:%M')} {p[2] or 'Без названия'}",
+                         play=True, expand=False, cls=MediaClass.EPISODE)
+                    for p in reversed(items)   # сверху — последние
+                ]
+                day = dt_util.as_local(_ts(d0))
+                return node(mid, f"{title_ch} — {day.strftime('%d.%m')}", kids, child_cls=MediaClass.EPISODE)
+            kids = [node(f"{CHAN}{gq}/{ckq}", "Эфир", play=True, expand=False, cls=MediaClass.CHANNEL)]
+            today = dt_util.as_local(dt_util.utcnow()).date()
+            starts: dict = {}
+            for p in progs:
+                loc = dt_util.as_local(_ts(p[0]))
+                d = loc.date()
+                if d not in starts:
+                    starts[d] = int(loc.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+            for d in sorted(starts, reverse=True):
+                delta = (today - d).days
+                label = "Сегодня" if delta == 0 else "Вчера" if delta == 1 else ""
+                label = (label + ", " if label else "") + f"{DAYS[d.weekday()]} {d.strftime('%d.%m')}"
+                kids.append(node(f"{DAY}{gq}/{ckq}/{starts[d]}", label))
+            return node(mid, title_ch, kids)
+
+        groups = await self._load_tree()
+        if mid.startswith(GROUP):
             try:
-                i = int(media_content_id[len(GROUP):])
-                g = groups[i]
+                g = groups[int(mid[len(GROUP):])]
             except (ValueError, IndexError) as err:
                 raise HomeAssistantError("ArcTV: группа не найдена — обновите обзор") from err
             gq = quote(g["name"], safe="")
-            children = [
-                BrowseMedia(
-                    media_class=MediaClass.CHANNEL, media_content_id=f"{CHAN}{gq}/{quote(c[3], safe='')}",
-                    media_content_type=MediaType.CHANNEL, title=f"{c[0]} {c[1]}", can_play=True, can_expand=False,
-                    thumbnail=c[2] or None,
-                )
+            kids = [
+                node(f"{CHDIR}{gq}/{quote(c[3], safe='')}", f"{c[0]} {c[1]}", play=False, expand=True,
+                     cls=MediaClass.CHANNEL, thumb=c[2] or None)
                 for c in g["ch"]
             ]
-            return BrowseMedia(
-                media_class=MediaClass.DIRECTORY, media_content_id=media_content_id, media_content_type="",
-                title=g["name"], can_play=False, can_expand=True, children=children, children_media_class=MediaClass.CHANNEL,
-            )
+            return node(mid, g["name"], kids, child_cls=MediaClass.CHANNEL)
         if not groups:
             raise HomeAssistantError("ArcTV: список каналов ещё не получен — включите приложение на телевизоре (1.1.1+)")
-        children = [
-            BrowseMedia(
-                media_class=MediaClass.DIRECTORY, media_content_id=f"{GROUP}{i}", media_content_type="",
-                title=f"{g['name']} ({len(g['ch'])})", can_play=False, can_expand=True,
-            )
-            for i, g in enumerate(groups)
-        ]
-        return BrowseMedia(
-            media_class=MediaClass.DIRECTORY, media_content_id=ROOT, media_content_type="", title=name,
-            can_play=False, can_expand=True, children=children, children_media_class=MediaClass.DIRECTORY,
-        )
+        kids = [node(f"{GROUP}{i}", f"{g['name']} ({len(g['ch'])})") for i, g in enumerate(groups)]
+        return node(ROOT, name, kids, child_cls=MediaClass.DIRECTORY)

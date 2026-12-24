@@ -54,6 +54,11 @@ class ArcTVApi:
         """Каналы телевизора по группам — для «Обзора медиа» (1.1.1)."""
         return await self._get(f"/api/ha/tree?dev={dev}", 15)
 
+    async def progs(self, ck: str) -> dict[str, Any]:
+        """Передачи канала из архива (текущая и прошедшие) — для «Обзора медиа» (1.1.9)."""
+        from urllib.parse import quote
+        return await self._get(f"/api/ha/progs?ck={quote(ck, safe='')}", 15)
+
     async def _get(self, path: str, timeout: int) -> dict[str, Any]:
         async with self.session.get(
             self.url + path, headers=self._headers(), timeout=aiohttp.ClientTimeout(total=timeout)

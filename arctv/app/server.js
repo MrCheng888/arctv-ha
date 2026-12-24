@@ -294,6 +294,9 @@ async function route(req, res) {
       return;
     }
     if (m === 'GET' && p === '/api/ha/tree') { send(res, 200, tvs.tree(String(q.get('dev') || ''))); return; }
+    // Передачи канала из архива для «Обзора медиа» (1.1.2): ck — «tvg-id|название» (ключ из дерева ТВ). Текущая и прошедшие
+    // в пределах глубины архива; со сдвигом программы (EPG_SHIFT_MIN). Канал без программы, но с архивом — часовые блоки.
+    if (m === 'GET' && p === '/api/ha/progs') { send(res, 200, haProgs(String(q.get('ck') || ''))); return; }
     if (m === 'POST' && p === '/api/ha/notify') {
       const b = await readBody(req, 16 * 1024);
       const to = b.dev ? [].concat(b.dev).map(String) : null;
@@ -561,6 +564,26 @@ async function route(req, res) {
   }
 
   send(res, 404, { error: 'Нет такого адреса' });
+}
+
+function haProgs(ck) {
+  const bar = ck.indexOf('|'), tvgId = bar >= 0 ? ck.slice(0, bar) : '', name = bar >= 0 ? ck.slice(bar + 1) : ck;
+  const now = Math.floor(Date.now() / 1000), sh = Math.round((+store.getSettings().EPG_SHIFT_MIN || 0) * 60);
+  for (const src of store.getSettings().SOURCES.filter((y) => y.on)) {
+    const ch = channelsOf(src.id).find((c) => (c.tvgId || '') === tvgId && c.name === name);
+    if (!ch) { continue; }
+    const rec = ch.rec || 0, from = now - rec * 86400;
+    if (rec <= 0) { return { rec: 0, progs: [] }; }
+    const arr = (tvgId && cache.S(src.id).epg.get(tvgId)) || [];
+    let progs = arr.map((x) => [x[0] + sh, x[1] + sh, String(x[2] || '')]).filter((x) => x[0] <= now && x[0] >= from && x[1] > x[0]);
+    progs.sort((a, b) => a[0] - b[0]);
+    for (let k = 0; k + 1 < progs.length; k++) { if (progs[k + 1][0] > progs[k][0] && progs[k][1] > progs[k + 1][0]) { progs[k][1] = progs[k + 1][0]; } }   // ошибки провайдера: конец — не дальше начала следующей
+    if (!progs.length) {   // без программы — часовые блоки (как на телевизоре)
+      for (let t = Math.ceil(from / 3600) * 3600; t <= now; t += 3600) { progs.push([t, t + 3600, '']); }
+    }
+    return { rec, progs };
+  }
+  return { rec: 0, progs: [], error: 'Канал не найден' };
 }
 
 function srcById(id) { return store.getSettings().SOURCES.find((x) => x.id === +id) || null; }
