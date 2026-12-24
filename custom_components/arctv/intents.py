@@ -291,25 +291,25 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
             return "Какой текст показать?"
         await c.api.notify(msg, None, None if tv is None else tv_id, color if color in ("red", "yellow", "green", "blue") else None)
         return f"{name}: показываю сообщение"
-    if kind == "lampa":
-        # 1.2.9: приложение Lampa (просьба пользователя 24.12) — у телевизоров, где интеграция Samsung видит его в
-        # источниках (Спальня, Tizen); выключен — включить (только питание, без ArcTV) и запустить
+    if kind in ("lampa", "app"):
+        # 1.2.9: Lampa; 1.2.17: любое приложение телевизора (источник Samsung). Выключен — включить (только питание,
+        # без ArcTV) и запустить, когда Samsung получит список приложений
+        want = "lampa" if kind == "lampa" else str(slots.get("app") or "")
         pw = (getattr(c, "power", None) or {}).get(tv_id)
         st = hass.states.get(pw) if pw else None
-        if not pw or not st:
-            return f"{name}: на этом телевизоре Lampa не запустить"
+        if not pw or not st or "orsay" in str(tv.get("ver") or "").lower():
+            return f"{name}: на этом телевизоре приложения голосом не запустить"
+        apps = _apps_of(hass, pw)
+        app = _match_app(apps, want)
         if st.state in ("off", "unavailable", "unknown"):
-            # у выключенного Samsung в источниках только TV / HDMI — список приложений он получит после включения
-            if "orsay" in str(tv.get("ver") or "").lower():
-                return f"{name}: на этом телевизоре Lampa не запустить"
             await _svc(hass, "media_player", "turn_on", pw)
-            hass.async_create_background_task(_source_when_on(hass, pw, "lampa"), "arctv_voice_lampa")
-            return f"{name}: включаю телевизор, потом Lampa"
-        src = _find_source(st, "lampa")
+            hass.async_create_background_task(_source_when_on(hass, pw, app or want), "arctv_voice_app")
+            return f"{name}: включаю телевизор, потом {app or want}"
+        src = _find_source(st, (app or want).lower())
         if not src:
-            return f"{name}: на этом телевизоре Lampa не запустить"
+            return f"{name}: нет приложения «{want}»"
         await _svc(hass, "media_player", "select_source", pw, source=src)
-        return f"{name}: Lampa"
+        return f"{name}: {_app_key(src) if len(src) > 25 else src}"
     if kind == "start":
         # «Включи Наталкин кинозал» — запустить ArcTV (выключен — включить и запустить, как кнопка «Включить»)
         # и выйти в меню; уже запущено — в меню
@@ -409,8 +409,63 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
     return "Не понял команду"
 
 
+# 1.2.17: приложения телевизора голосом (решено пользователем 25.12): «включи YouTube в спальне», «… на телевизоре»,
+# «запусти Нетфликс». Spotify и Lampa — только со словами «на телевизоре» / «на тв» / «приложение» (без них «включи
+# Spotify» — музыка, «включи лампа» — свет). Списки приложений Samsung даёт только у включённого ТВ — запоминаем.
+NOT_APPS = {"tv", "hdmi", "internet", "e-manual", "наталкин кинозал", "arctv"}
+AMBIGUOUS_APPS = {"spotify", "lampa"}
+APP_ALIASES = {
+    "youtube": ["ютуб", "ютьюб", "ютюб", "youtube"], "netflix": ["нетфликс", "нэтфликс"], "megogo": ["мегого"],
+    "plex": ["плекс"], "sweet.tv": ["свит тв", "свиттв", "свит ти ви"], "spotify": ["спотифай", "спотифи"],
+    "lampa": ["лампа", "лампу"], "ott player": ["отт плеер", "от плеер", "ott плеер"], "киевстар тв": ["киевстар"],
+    "vimeo": ["вимео"], "smart iptv": ["смарт айпитиви", "смарт iptv"], "media station x": ["медиа стейшн икс", "мсх"],
+    "xsmart": ["икс смарт"], "apple tv": ["эпл тв", "эппл тв", "apple tv"], "кинотеатр tvzavr": ["твзавр", "тв завр"],
+}
+_LAT = {"a": "а", "b": "б", "c": "к", "d": "д", "e": "е", "f": "ф", "g": "г", "h": "х", "i": "и", "j": "дж", "k": "к",
+        "l": "л", "m": "м", "n": "н", "o": "о", "p": "п", "q": "к", "r": "р", "s": "с", "t": "т", "u": "у", "v": "в",
+        "w": "в", "x": "кс", "y": "й", "z": "з"}
+
+
+def _app_key(name: str) -> str:
+    """Ключ названия приложения: до « - », «:» (MEGOGO: ТВ, Кино…; Spotify - музыка…), нижний регистр."""
+    n = re.split(r"\s[-–—:]\s|:", str(name))[0]
+    return re.sub(r"\s+", " ", n).strip().lower()
+
+
+def _app_words(name: str) -> list[str]:
+    k = _app_key(name)
+    out = {k} | set(APP_ALIASES.get(k, []))
+    if re.search(r"[a-z]", k):
+        out.add("".join(_LAT.get(ch, ch) for ch in k))   # грубый транслит: plex → плекс
+    return sorted(w for w in out if w and len(w) > 1 and not re.search(r"[\[\]{}()<>|\"]", w))
+
+
+def _apps_of(hass: HomeAssistant, pw: str) -> list[str]:
+    """Источники-приложения телевизора: сейчас (если включён) или запомненные."""
+    st = hass.states.get(pw)
+    cur = [str(x) for x in ((st.attributes.get("source_list") or []) if st else [])]
+    seen = hass.data.setdefault(DOMAIN + "_apps", {})
+    if len(cur) > 2:
+        seen[pw] = cur
+    return [x for x in (seen.get(pw) or cur) if _app_key(x) not in NOT_APPS]
+
+
+def _match_app(apps: list[str], want: str) -> str | None:
+    w = re.sub(r"\s+", " ", str(want or "")).strip().lower()
+    if not w:
+        return None
+    for a in apps:
+        if w == a.lower() or w == _app_key(a) or w in _app_words(a):
+            return a
+    for a in apps:   # «spotify музыка», «youtube приложение» и т. п.
+        if any(x and (x in w or w in x) for x in _app_words(a) if len(x) > 3):
+            return a
+    return None
+
+
 def _find_source(st: Any, want: str) -> str | None:
-    return next((x for x in (st.attributes.get("source_list") or []) if str(x).lower() == want), None) if st else None
+    lst = [str(x) for x in ((st.attributes.get("source_list") or []) if st else [])]
+    return next((x for x in lst if x.lower() == want), None) or _match_app(lst, want)
 
 
 async def _source_when_on(hass: HomeAssistant, pw: str, want: str) -> None:
@@ -420,7 +475,7 @@ async def _source_when_on(hass: HomeAssistant, pw: str, want: str) -> None:
         await asyncio.sleep(1)
         st = hass.states.get(pw)
         if st and st.state not in ("off", "unavailable", "unknown"):
-            src = _find_source(st, want)
+            src = _find_source(st, str(want).lower())
             if src:
                 break
     if not src:
@@ -617,6 +672,8 @@ HANDLERS = [
     ("ArcTVNotify", "notify", "Показать сообщение на телевизоре ArcTV: message — текст; room — комната, или all = \"all\" — на всех телевизорах; color — red / yellow / green / blue (необязательно)",
      {"message": cv.string, "all": cv.string, "color": cv.string}),
     ("ArcTVLampa", "lampa", "Запустить приложение Lampa на телевизоре (где оно есть); телевизор выключен — включить", None),
+    ("ArcTVApp", "app", "Запустить приложение на телевизоре (YouTube, Netflix, MEGOGO, Spotify, Plex, SWEET.TV, Киевстар ТВ…): app — название; телевизор выключен — включить. Spotify и Lampa — только если просят на телевизоре (иначе это музыка / свет)",
+     {"app": cv.string}),
     ("ArcTVStart", "start", "Запустить «Наталкин кинозал» (приложение ArcTV) на телевизоре и выйти в его меню; телевизор выключен — включить", None),
     ("ArcTVChannel", "channel", "Включить телеканал на телевизоре ArcTV (Спальня, Кухня, Гостиная) по названию (name, например «Еда», «HGTV») или номеру (number). Для телевизора и телеканалов — эта команда, а не музыка и не радио",
      {"name": cv.string, "ck": cv.string, "number": vol.Any(cv.string, int)}),
@@ -680,7 +737,17 @@ def _yaml_str(s: str) -> str:
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def build_sentences(channels: dict[str, str], rooms_map: dict[str, list[str]]) -> str:
+def _app_values(apps: list[str]) -> str:
+    lines, seen = [], set()
+    for a in sorted(set(apps), key=str.lower):
+        words = [w for w in _app_words(a) if w not in seen]
+        seen |= set(words)
+        if words:
+            lines.append(f"        - in: \"({'|'.join(words)})\"\n          out: {_yaml_str(a)}")
+    return "\n".join(lines) or '        - in: "нет приложений"\n          out: ""'
+
+
+def build_sentences(channels: dict[str, str], rooms_map: dict[str, list[str]], apps: list[str] | None = None) -> str:
     """channels: {ключ канала: название}. Шаблон фраз — константа ниже, список каналов — с телевизоров."""
     lines = []
     seen: set[str] = set()
@@ -695,7 +762,10 @@ def build_sentences(channels: dict[str, str], rooms_map: dict[str, list[str]]) -
     rooms = "\n".join(
         f"        - in: \"({'|'.join(sorted(set(words + [n.lower()])))})\"\n          out: {_yaml_str(n)}" for n, words in rooms_map.items()) \
         or '        - in: "нет комнаты"\n          out: ""'
-    return _room_anywhere(SENTENCES).replace("@ROOMS@", rooms).replace("@CHANNELS@", ch_values)
+    apps = [a for a in (apps or []) if _app_key(a) not in NOT_APPS]
+    free = [a for a in apps if _app_key(a) not in AMBIGUOUS_APPS]
+    return _room_anywhere(SENTENCES).replace("@ROOMS@", rooms).replace("@CHANNELS@", ch_values) \
+        .replace("@APPS@", _app_values(free)).replace("@APPS_TV@", _app_values(apps))
 
 
 def _room_anywhere(text: str) -> str:
@@ -767,6 +837,12 @@ intents:
           - "(покажи|выведи|напиши|отправь|передай) [{arctv_color:color}] (сообщение|уведомление|надпись|текст) <ontv> {arctv_message:message}"
           - "(напиши|выведи) (на телевизоре|на тв|на экране) {arctv_message:message}"
           - "(напиши|выведи|покажи) <onall> {arctv_message:message}"
+  ArcTVApp:
+    data:
+      - sentences:
+          - "[<please>] (включи|включай|запусти|запускай|открой|давай) [приложение] {arctv_app:app}"
+          - "[<please>] (включи|включай|запусти|запускай|открой|давай) [приложение] {arctv_app_tv:app} <ontv>"
+          - "[<please>] (включи|включай|запусти|запускай|открой|давай) приложение {arctv_app_tv:app}"
   ArcTVLampa:
     data:
       - sentences:
@@ -904,6 +980,12 @@ lists:
   arctv_channel:
     values:
 @CHANNELS@
+  arctv_app:
+    values:
+@APPS@
+  arctv_app_tv:
+    values:
+@APPS_TV@
   arctv_message:
     wildcard: true
   arctv_color:
@@ -942,6 +1024,23 @@ class SentencesWriter:
         self.hass = hass
         self._last = ""
         self._busy = False
+        self._apps_saved: list[str] = []
+        self._store = None
+
+    async def _apps_store(self, apps: list[str]) -> None:
+        """Приложения телевизоров между перезапусками HA (у выключенного Samsung их не видно)."""
+        from homeassistant.helpers.storage import Store
+        if self._store is None:
+            self._store = Store(self.hass, 1, f"{DOMAIN}_apps")
+            data = await self._store.async_load() or {}
+            self._apps_saved = list(data.get("apps") or [])
+            for pw, lst in (data.get("by_tv") or {}).items():
+                self.hass.data.setdefault(DOMAIN + "_apps", {}).setdefault(pw, lst)
+        new = sorted(set(apps) | set(self._apps_saved))
+        by_tv = self.hass.data.get(DOMAIN + "_apps", {})
+        if new != self._apps_saved:
+            self._apps_saved = new
+        await self._store.async_save({"apps": self._apps_saved, "by_tv": by_tv})
 
     async def refresh(self) -> None:
         if self._busy:
@@ -962,7 +1061,14 @@ class SentencesWriter:
                             channels.setdefault(ch[3], ch[1])
             if not channels:
                 return
-            text = build_sentences(channels, _rooms(self.hass))
+            apps: list[str] = []
+            for c2, t2 in _tvs(self.hass):
+                pw = (getattr(c2, "power", None) or {}).get(t2["id"])
+                if pw:
+                    apps += _apps_of(self.hass, pw)
+            await self._apps_store(apps)
+            apps = sorted(set(apps) | set(self._apps_saved))
+            text = build_sentences(channels, _rooms(self.hass), apps)
             if text == self._last:
                 return
             path = self.hass.config.path("custom_sentences", "ru", "arctv.yaml")
