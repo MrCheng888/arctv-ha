@@ -113,7 +113,22 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
         return s.attributes.get("is_volume_muted") if s else None
 
     async def async_set_volume_level(self, volume: float) -> None:
-        await self._power_call("volume_set", volume_level=volume)
+        """Уровень громкости. Orsay (Кухня) по UPnP часто отвечает «Action Failed» (501, проверено 24.12) —
+        тогда шагами: столько нажатий «громче» / «тише», сколько процентов разница (не больше 30)."""
+        try:
+            await self._power_call("volume_set", volume_level=volume)
+            return
+        except Exception as err:  # noqa: BLE001 — Samsung отдаёт ошибку UPnP своим типом
+            s = self._pstate()
+            cur = s.attributes.get("volume_level") if s else None
+            if cur is None:
+                raise
+            _LOGGER.debug("ArcTV: уровень громкости не принят (%s) — шагами", err)
+        steps = round((volume - float(cur)) * 100)
+        svc = "volume_up" if steps > 0 else "volume_down"
+        for _ in range(min(abs(steps), 30)):
+            await self._power_call(svc)
+            await asyncio.sleep(0.15)
 
     async def async_volume_up(self) -> None:
         await self._power_call("volume_up")
