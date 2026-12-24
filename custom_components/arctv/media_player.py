@@ -262,8 +262,25 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
     async def async_media_stop(self) -> None:
         await self._cmd("menu")
 
+    _prev_at = 0.0
+    _prev_ps = 0
+
     async def async_media_previous_track(self) -> None:
+        """⏮ как в музыке. Приложение решает по месту показа (> 30 с от начала — в начало текущей), но сразу после
+        перехода телевизор считает место с запасом в десятки секунд (проверено 24.12 на Спальне: через 6 с после
+        перехода — «40 с от начала»), и второе нажатие снова вело в начало текущей. Поэтому: второе нажатие в пределах
+        30 с после первого (та же передача) — переходим в её последнюю секунду и сразу ⏮ → начало предыдущей."""
+        import time
+        t = self.tv
+        now = time.monotonic()
+        ps = int(t.get("ps") or 0)
+        if ps and self._prev_ps == ps and now - self._prev_at < 30:
+            await self._cmd("seek", t=ps - 1)
+            await self._cmd("prev")
+            self._prev_at, self._prev_ps = 0.0, 0
+            return
         await self._cmd("prev")
+        self._prev_at, self._prev_ps = now, ps
 
     async def async_media_next_track(self) -> None:
         await self._cmd("next")
