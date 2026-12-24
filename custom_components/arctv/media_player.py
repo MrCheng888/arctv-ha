@@ -126,8 +126,17 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
 
     @property
     def volume_level(self) -> float | None:
+        """1.1.17: после установки уровня 10 с показываем заданный — Samsung (Гостиная, Кухня) сообщает новый уровень
+        с опозданием, и ползунок «отскакивал» назад, а потом медленно доезжал (замечание пользователя 24.12)."""
+        import time
         s = self._pstate()
-        return s.attributes.get("volume_level") if s else None
+        cur = s.attributes.get("volume_level") if s else None
+        tgt = getattr(self, "_vol_tgt", None)
+        if tgt is not None:
+            if time.monotonic() - self._vol_at < 10 and (cur is None or abs(float(cur) - tgt) > 0.005):
+                return tgt
+            self._vol_tgt = None
+        return cur
 
     @property
     def is_volume_muted(self) -> bool | None:
@@ -137,20 +146,30 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
     async def async_set_volume_level(self, volume: float) -> None:
         """Уровень громкости. Orsay (Кухня) по UPnP часто отвечает «Action Failed» (501, проверено 24.12) —
         тогда шагами: столько нажатий «громче» / «тише», сколько процентов разница (не больше 30)."""
-        try:
-            await self._power_call("volume_set", volume_level=volume)
-            return
-        except Exception as err:  # noqa: BLE001 — Samsung отдаёт ошибку UPnP своим типом
-            s = self._pstate()
-            cur = s.attributes.get("volume_level") if s else None
-            if cur is None:
-                raise
-            _LOGGER.debug("ArcTV: уровень громкости не принят (%s) — шагами", err)
-        steps = round((volume - float(cur)) * 100)
+        import time
+        s = self._pstate()
+        start = s.attributes.get("volume_level") if s else None
+        # от какого уровня считать шаги: идущая установка ещё не отражена Samsung — от заданного прежде
+        if getattr(self, "_vol_tgt", None) is not None and time.monotonic() - self._vol_at < 10:
+            start = self._vol_tgt
+        self._vol_tgt, self._vol_at = round(float(volume), 2), time.monotonic()
+        self.async_write_ha_state()
+        if not getattr(self, "_vol_steps_only", False):
+            try:
+                await self._power_call("volume_set", volume_level=volume)
+                return
+            except Exception as err:  # noqa: BLE001 — Samsung отдаёт ошибку UPnP своим типом
+                _LOGGER.debug("ArcTV: уровень громкости не принят (%s) — шагами", err)
+                self._vol_steps_only = True   # Orsay / старые Samsung: дальше сразу шагами
+        if start is None:
+            self._vol_tgt = None
+            raise HomeAssistantError("ArcTV: телевизор не сообщает громкость — уровень не поставить")
+        steps = round((volume - float(start)) * 100)
         svc = "volume_up" if steps > 0 else "volume_down"
         for _ in range(min(abs(steps), 30)):
             await self._power_call(svc)
             await asyncio.sleep(0.15)
+            self._vol_at = time.monotonic()
 
     async def async_volume_up(self) -> None:
         await self._power_call("volume_up")
@@ -265,7 +284,13 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
         groups = data.get("groups") or []
         if not hasattr(self.coordinator, "trees"):
             self.coordinator.trees = {}
-        self.coordinator.trees[self.tv_id] = (time.monotonic(), groups)
+        # 1.1.17: пустое дерево (ТВ только что обновили и он ещё не прислал каналы) — спросить снова через 30 с,
+        # а не через 5 мин (Гостиная 24.12: после установки 1.1.5 у медиаплеера не было списка «Источник»)
+        self.coordinator.trees[self.tv_id] = (time.monotonic() - (270 if not groups else 0), groups)
+        old = getattr(self, "_fav_seen", None)
+        self._fav_seen = [c[3] for g in groups if g.get("name") == FAV for c in (g.get("ch") or [])]
+        if old is not None and old != self._fav_seen and self.hass:
+            self.async_write_ha_state()   # «Обзор медиа» принёс новое Избранное — список «Источник» сразу
         return groups
 
     def _handle_coordinator_update(self) -> None:
