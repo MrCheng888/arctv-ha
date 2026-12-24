@@ -349,6 +349,9 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
         if was_off:
             # 1.1.15: запуск приложения после включения — автоматизация HA «ArcTV: запуск на Спальне» (решено
             # пользователем 24.12: «это делается автоматизацией»): пробует сразу и повторяет, пока ArcTV не на связи
+            # 1.1.16: событие для автоматизации запуска — только включение из ArcTV (не пультом и не из карточки
+            # Samsung; решено пользователем 24.12)
+            self.hass.bus.async_fire("arctv_power_on", {"entity_id": self.entity_id, "tv": self.tv_id})
             await self._power_call("turn_on")
             return
         if self._tizen() and not self.tv.get("online"):
