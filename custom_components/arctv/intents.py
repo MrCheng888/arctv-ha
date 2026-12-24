@@ -137,6 +137,34 @@ def _number(text: Any) -> int | None:
 
 # ----- выполнение команд -----
 
+def _norm(x: str) -> str:
+    x = re.sub(r"\b(F?HD|UHD|4K|SD|UA|int|orig|канал|телеканал)\b", " ", str(x or ""), flags=re.I)
+    return re.sub(r"[^0-9a-zа-яёіїє+]+", " ", x.lower()).strip()
+
+
+async def _resolve(c: Any, tv_id: str, name: str) -> str | None:
+    """Канал по названию словами (от OpenAI) → ключ: точное совпадение без HD / «канал», затем начало слова.
+    Не «первое вхождение»: «еда» не должно попасть в «Победа HD»."""
+    want = _norm(name)
+    if not want:
+        return None
+    try:
+        data = await c.api.tree(tv_id)
+    except Exception:  # noqa: BLE001
+        return None
+    chans = [ch for g in data.get("groups") or [] for ch in g.get("ch") or [] if len(ch) >= 4 and ch[3]]
+    for ch in chans:
+        if _norm(ch[1]) == want:
+            return ch[3]
+    for ch in chans:
+        if re.search(r"(^|\s)" + re.escape(want) + r"(\s|$)", _norm(ch[1])):
+            return ch[3]
+    for ch in chans:
+        if _norm(ch[1]).startswith(want):
+            return ch[3]
+    return None
+
+
 async def _svc(hass: HomeAssistant, domain: str, service: str, entity_id: str, **data: Any) -> None:
     await hass.services.async_call(domain, service, {"entity_id": entity_id, **data}, blocking=True)
 
@@ -174,13 +202,20 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
         # «Включить»), дождаться ArcTV на связи и включить канал (просьба пользователя 24.12). Orsay по сети не
         # включается и приложение на нём не запустить — только сказать.
         if kind == "channel" and mp and "orsay" not in str(tv.get("ver") or "").lower():
-            what = slots.get("ck", "").split("|", 1)[-1] if slots.get("ck") else (f"канал {_number(slots.get('number'))}" if slots.get("number") is not None else "")
+            what = slots.get("name") or (slots.get("ck", "").split("|", 1)[-1] if slots.get("ck") else (f"канал {_number(slots.get('number'))}" if slots.get("number") is not None else ""))
             await _svc(hass, "media_player", "turn_on", mp)
             hass.async_create_background_task(_channel_when_online(hass, c, tv_id, dict(slots)), "arctv_voice_channel")
             return f"{name}: включаю телевизор" + (f", потом {what}" if what else "")
         return f"{name}: ArcTV не запущено"
     if kind == "channel":
         ck, n = slots.get("ck"), _number(slots.get("number"))
+        nm = slots.get("name") or (ck if ck and "|" not in ck else None)   # OpenAI называет канал словами
+        if nm and not n:
+            ck = await _resolve(c, tv_id, nm)
+            if not ck:
+                return f"{name}: не нашёл канал «{nm}»"
+            await send_command(c, tv_id, "ch", ck=ck)
+            return f"{name}: {ck.split('|', 1)[-1]}"
         if ck:
             await send_command(c, tv_id, "ch", ck=ck)
             return f"{name}: {ck.split('|', 1)[-1]}"
@@ -277,11 +312,17 @@ async def _channel_when_online(hass: HomeAssistant, c: Any, tv_id: str, slots: d
     else:
         _LOGGER.info("ArcTV: %s не вышел на связь за 90 с — канал голосом не включён", tv_id)
         return
-    want = slots["ck"].split("|", 1)[-1] if slots.get("ck") else ""
+    want = slots["ck"].split("|", 1)[-1] if slots.get("ck") and "|" in slots["ck"] else ""
     n = _number(slots.get("number"))
     for attempt in range(3):   # приложение могло ещё грузиться (экран программы передач) — проверяем и повторяем
         await asyncio.sleep(3 if attempt == 0 else 6)
         try:
+            if slots.get("name") or (slots.get("ck") and "|" not in slots["ck"]):
+                ck = await _resolve(c, tv_id, slots.get("name") or slots["ck"])
+                if not ck:
+                    return
+                slots = {**slots, "ck": ck}
+                want = ck.split("|", 1)[-1]
             if slots.get("ck"):
                 await send_command(c, tv_id, "ch", ck=slots["ck"])
             elif n:
@@ -364,8 +405,8 @@ class ArcTVRoomHandler(intent.IntentHandler):
 HANDLERS = [
     ("ArcTVPower", "power", "Включить или выключить сам телевизор (только питание, без приложения; state: on / off)", {"state": cv.string}),
     ("ArcTVStart", "start", "Запустить «Наталкин кинозал» (приложение ArcTV) на телевизоре и выйти в его меню; телевизор выключен — включить", None),
-    ("ArcTVChannel", "channel", "Включить телеканал на телевизоре ArcTV (Спальня, Кухня, Гостиная) по названию (ck — ключ канала) или номеру (number). Для телевизора и телеканалов — эта команда, а не музыка и не радио",
-     {"ck": cv.string, "number": vol.Any(cv.string, int)}),
+    ("ArcTVChannel", "channel", "Включить телеканал на телевизоре ArcTV (Спальня, Кухня, Гостиная) по названию (name, например «Еда», «HGTV») или номеру (number). Для телевизора и телеканалов — эта команда, а не музыка и не радио",
+     {"name": cv.string, "ck": cv.string, "number": vol.Any(cv.string, int)}),
     ("ArcTVChannelNext", "chnext", "Следующий канал на телевизоре ArcTV", None),
     ("ArcTVChannelPrev", "chprev", "Предыдущий канал на телевизоре ArcTV", None),
     ("ArcTVProgNext", "prognext", "Следующая передача (архив) на телевизоре ArcTV", None),
