@@ -224,7 +224,8 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
 class ArcTVHandler(intent.IntentHandler):
     """Одна команда ArcTV. Комната: из фразы → колонки → переспросить."""
 
-    platforms = {DOMAIN}
+    # без platforms: иначе OpenAI не видит команды ArcTV (1.2.3 — плееры ArcTV скрыты от Assist, а фильтр по
+    # platforms сверяет с доменами открытых объектов)
 
     def __init__(self, intent_type: str, kind: str, description: str, extra: dict | None = None) -> None:
         self.intent_type = intent_type
@@ -269,7 +270,6 @@ class ArcTVRoomHandler(intent.IntentHandler):
 
     intent_type = "ArcTVRoom"
     description = "Ответ комнатой на вопрос ArcTV «В какой комнате?»"
-    platforms = {DOMAIN}
     slot_schema = {vol.Required("room"): cv.string}
 
     async def async_handle(self, intent_obj: intent.Intent) -> intent.IntentResponse:
@@ -348,7 +348,51 @@ def build_sentences(channels: dict[str, str]) -> str:
     ch_values = "\n".join(lines) if lines else '        - in: "нет каналов"\n          out: ""'
     rooms = "\n".join(
         f"        - in: \"({'|'.join(words + [n.lower()])})\"\n          out: {_yaml_str(n)}" for n, words in ROOMS.items())
-    return SENTENCES.replace("@ROOMS@", rooms).replace("@CHANNELS@", ch_values)
+    return _room_anywhere(SENTENCES).replace("@ROOMS@", rooms).replace("@CHANNELS@", ch_values)
+
+
+def _room_anywhere(text: str) -> str:
+    """1.2.3: комната — в любом месте фразы («в гостиной выйди в меню», «выйди в гостиной в меню», «выйди в меню
+    в гостиной»), и можно добавить «на телевизоре» в конце (24.12: «выйди в меню на телевизоре в гостиной» не узнал).
+    Каждую фразу (кроме ответа комнатой) превращаем в «[<room>] начало [<room>] остальное [<ontv>] [<room>]»."""
+    out, intent_name, in_intents = [], "", False
+    seen: set[str] = set()
+    for line in text.split("\n"):
+        if line.startswith("intents:"):
+            in_intents = True
+        elif line and not line.startswith(" "):
+            in_intents = False
+        m = re.match(r"^  (\w+):$", line)
+        if in_intents and m:
+            intent_name, seen = m.group(1), set()
+        m = re.match(r'^(\s+- )"(.*)"$', line)
+        if in_intents and m and intent_name != "ArcTVRoom":
+            core = re.sub(r"\s*\[?<room>\]?\s*", " ", m.group(2)).strip()
+            toks, depth, cur = [], 0, ""
+            for ch in core:   # слова верхнего уровня (скобки не разрываем)
+                if ch in "([":
+                    depth += 1
+                elif ch in ")]":
+                    depth -= 1
+                if ch == " " and depth == 0:
+                    if cur:
+                        toks.append(cur)
+                    cur = ""
+                else:
+                    cur += ch
+            if cur:
+                toks.append(cur)
+            k = 0
+            while k < len(toks) - 1 and toks[k].startswith("["):   # «[<please>]» и т. п. — комнату после глагола
+                k += 1
+            body = " ".join(toks[:k + 1] + (["[<room>]"] + toks[k + 1:] if k + 1 < len(toks) else []))
+            sent = f"[<room>] {body} [<ontv>] [<room>]"
+            if sent in seen:
+                continue
+            seen.add(sent)
+            line = f'{m.group(1)}"{sent}"'
+        out.append(line)
+    return "\n".join(out)
 
 
 SENTENCES = """# ArcTV — голосовые команды (локальный помощник). Файл пишет интеграция ArcTV сама — правки затрутся.
@@ -499,6 +543,7 @@ expansion_rules:
   room: "[в|во|на] {room}"
   please: "(пожалуйста|будь добр|ну)"
   tv: "(телевизор|телевизоре|на телевизоре|телек|телеке|тв|арк тв|ark tv)"
+  ontv: "(на телевизоре|по телевизору|телевизора|на телеке|на тв)"
 """
 
 
