@@ -81,7 +81,7 @@
         "name": "Online"
       },
       "update_problem": {
-        "name": "Update error"
+        "name": "Update status"
       },
       "nas_online": {
         "name": "NAS online"

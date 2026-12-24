@@ -47,7 +47,7 @@ ArcTV («Наталкин Кинозал») — IPTV-приложение для
 
 Сервер: `sensor.arctv_server_server_version`, `sensor.arctv_server_nas_version`, `sensor.arctv_server_playlist_updated`,
 `sensor.arctv_server_program_guide_updated`, `sensor.arctv_server_channels`, `sensor.arctv_server_last_sync_to_nas`,
-`binary_sensor.arctv_server_update_error` (текст — в атрибуте `error`), `binary_sensor.arctv_server_nas_online`,
+`binary_sensor.arctv_server_update_error` — «Состояние обновления» (проблема / ОК, текст — в атрибуте `error`), `binary_sensor.arctv_server_nas_online`,
 `notify.arctv_server_notification_to_all_tvs` (на все ТВ с флажком «Уведомления» на странице сервера).
 
 Уведомления — обычные (не скрытые) объекты: на странице устройства — карточка «Уведомители» (заголовок даёт HA, его не поменять), состояние — время последней отправки (и для `arctv.send_message`). Показывается только пришедшее, когда приложение на экране; пришедшее, пока ТВ выключен или приложение скрыто, — не показывается.
