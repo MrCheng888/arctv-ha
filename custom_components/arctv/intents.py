@@ -444,7 +444,7 @@ def _room_anywhere(text: str) -> str:
         if in_intents and m:
             intent_name, seen = m.group(1), set()
         m = re.match(r'^(\s+- )"(.*)"$', line)
-        if in_intents and m and intent_name != "ArcTVRoom":
+        if in_intents and m and intent_name != "ArcTVRoom" and not re.search(r"(?<!\[)<room>(?!\])", m.group(2)):
             core = re.sub(r"\s*\[?<room>\]?\s*", " ", m.group(2)).strip()
             toks, depth, cur = [], 0, ""
             for ch in core:   # слова верхнего уровня (скобки не разрываем)
@@ -575,9 +575,12 @@ intents:
   ArcTVVolume:
     data:
       - sentences:
-          - "[<please>] (поставь|сделай|установи) громкость (телевизора|на телевизоре|телека|тв) [на] {arctv_number:level} [процентов|процента] [<room>]"
-          - "громкость (телевизора|на телевизоре|телека|тв) [на] {arctv_number:level} [процентов|процента] [<room>]"
-          - "<tv> громкость [на] {arctv_number:level} [процентов|процента] [<room>]"
+          - "[<please>] [поставь|сделай|установи] громкость <ontvv> [на] {arctv_number:level} [<pct>] [<room>]"
+          - "[<please>] [поставь|сделай|установи] громкость [на] {arctv_number:level} [<pct>] <ontvv> [<room>]"
+          - "[<please>] [поставь|сделай|установи] <ontvv> громкость [на] {arctv_number:level} [<pct>] [<room>]"
+          - "<tv> громкость [на] {arctv_number:level} [<pct>] [<room>]"
+          - "[<please>] [поставь|сделай|установи] громкость <ontvv> <room> [на] {arctv_number:level} [<pct>]"
+          - "[<please>] [поставь|сделай|установи] громкость <room> <ontvv> [на] {arctv_number:level} [<pct>]"
       - sentences:
           - "[<please>] (сделай|сделай-ка) <tv> (громче|погромче) [на {arctv_number:step}] [<room>]"
           - "<tv> (громче|погромче) [на {arctv_number:step}] [<room>]"
@@ -627,6 +630,8 @@ expansion_rules:
   please: "(пожалуйста|будь добр|ну)"
   tv: "(телевизор|телевизоре|на телевизоре|телек|телеке|тв|арк тв|ark tv)"
   ontv: "(на телевизоре|по телевизору|телевизора|на телеке|на тв)"
+  ontvv: "(телевизора|на телевизоре|телека|на телеке|тв|на тв|в телевизоре|у телевизора)"
+  pct: "(процентов|процента|процент|%)"
 """
 
 
