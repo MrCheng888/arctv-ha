@@ -108,10 +108,52 @@ def add_tvs_when_new(entry, coordinator: ArcTVCoordinator, async_add_entities, m
     entry.async_on_unload(coordinator.async_add_listener(_check_all))
 
 
+# 1.2.14: Orsay (Гостиная ES8000) — ArcTV долго стоит в меню → системный скринсейвер; канал, включённый по сети,
+# играет под ним, а скринсейвер не уходит (пользователь 24.12; нажатие KEY_UP через remote Samsung его снимает).
+# Перед командой, которая включает показ, если на Orsay экран ArcTV не менялся дольше SAVER_IDLE_S, — KEY_UP.
+SAVER_IDLE_S = 120
+SHOW_CMDS = {"ch", "play", "live", "seek", "chnext", "chprev", "prev", "next", "toggle"}
+
+
+def track_activity(coordinator: ArcTVCoordinator) -> None:
+    """Запомнить, когда у каждого ТВ последний раз менялось то, что на экране (вызывается при каждом обновлении)."""
+    import time
+    marks = coordinator.__dict__.setdefault("_screen_marks", {})
+    for t in (coordinator.data or {}).get("tvs", []):
+        key = (t.get("online"), t.get("scr"), t.get("mode"), t.get("paused"), t.get("chN"))
+        old = marks.get(t["id"])
+        if not old or old[0] != key:
+            marks[t["id"]] = (key, time.monotonic())
+
+
+async def _wake_saver(coordinator: ArcTVCoordinator, dev: str, cmd: str) -> None:
+    import asyncio
+    import time
+    if cmd not in SHOW_CMDS:
+        return
+    t = coordinator.tv(dev) or {}
+    if "orsay" not in str(t.get("ver") or "").lower() or tv_mode(t) not in ("menu",):
+        return
+    mark = coordinator.__dict__.get("_screen_marks", {}).get(dev)
+    if not mark or time.monotonic() - mark[1] < SAVER_IDLE_S:
+        return
+    pw = (getattr(coordinator, "power", None) or {}).get(dev) or ""
+    remote = "remote." + pw.split(".", 1)[1] if pw.startswith("media_player.") else ""
+    hass = coordinator.hass
+    if not remote or hass.states.get(remote) is None:
+        return
+    try:
+        await hass.services.async_call("remote", "send_command", {"entity_id": remote, "command": "KEY_UP"}, blocking=True)
+        await asyncio.sleep(1)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 async def send_command(coordinator: ArcTVCoordinator, dev: str, cmd: str, **args: Any) -> None:
     """Команда телевизору (1.1.1); ошибка — понятным текстом в HA."""
     from homeassistant.exceptions import HomeAssistantError
     from .coordinator import ArcTVError
+    await _wake_saver(coordinator, dev, cmd)
     try:
         await coordinator.api.command(dev, cmd, **args)
     except ArcTVError as err:

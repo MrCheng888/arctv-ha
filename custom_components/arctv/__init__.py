@@ -106,6 +106,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry) -> boo
     _versions()
     entry.async_on_unload(coordinator.async_add_listener(_versions))
 
+    # 1.2.14: когда менялся экран ArcTV — для снятия скринсейвера Orsay перед командами (entity._wake_saver)
+    from .entity import track_activity
+    track_activity(coordinator)
+    entry.async_on_unload(coordinator.async_add_listener(lambda: track_activity(coordinator)))
+
     # Журнал: «смотрят канал», когда канал продержался больше минуты
     watch = WatchLog(hass, coordinator)
     entry.async_on_unload(coordinator.async_add_listener(watch.update))
