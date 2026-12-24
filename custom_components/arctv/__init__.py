@@ -105,6 +105,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry) -> boo
     entry.async_on_unload(coordinator.async_add_listener(watch.update))
     entry.async_on_unload(watch.stop)
 
+    # Голосовые команды Assist (1.2.0): команды ArcTV и файл фраз custom_sentences/ru/arctv.yaml (каналы — с ТВ)
+    from datetime import timedelta
+    from homeassistant.helpers.event import async_call_later, async_track_time_interval
+    from .intents import SentencesWriter, async_setup_intents
+    async_setup_intents(hass)
+    writer = SentencesWriter(hass)
+
+    async def _sentences(_now=None) -> None:
+        try:
+            await writer.refresh()
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("ArcTV: фразы Assist не записаны: %s", err)
+    entry.async_on_unload(async_call_later(hass, 20, _sentences))
+    entry.async_on_unload(async_track_time_interval(hass, _sentences, timedelta(minutes=10)))
+
     entry.async_create_background_task(hass, coordinator.listen(), "arctv_listen")
     entry.async_on_unload(coordinator.stop)
     return True
