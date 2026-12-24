@@ -185,9 +185,53 @@ def _number(text: Any) -> int | None:
 
 # ----- выполнение команд -----
 
+_W1 = ["ноль", "один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять", "десять", "одиннадцать",
+       "двенадцать", "тринадцать", "четырнадцать", "пятнадцать", "шестнадцать", "семнадцать", "восемнадцать", "девятнадцать"]
+_W10 = ["", "", "двадцать", "тридцать", "сорок", "пятьдесят", "шестьдесят", "семьдесят", "восемьдесят", "девяносто"]
+_W100 = ["", "сто", "двести", "триста", "четыреста", "пятьсот", "шестьсот", "семьсот", "восемьсот", "девятьсот"]
+
+
+def _num_words(n: int) -> str:
+    """Число 0–999 словами (именительный): 24 → «двадцать четыре»."""
+    if n < 20:
+        return _W1[n]
+    parts = []
+    if n >= 100:
+        parts.append(_W100[n // 100])
+        n %= 100
+    if n >= 20:
+        parts.append(_W10[n // 10])
+        n %= 10
+        if n:
+            parts.append(_W1[n])
+    elif n:
+        parts.append(_W1[n])
+    return " ".join(parts)
+
+
+def _words_to_digits(text: str) -> str:
+    """«один плюс один» → «1 + 1», «двадцать четыре канал» → «24 канал» (1.2.13: так пишет распознавание речи)."""
+    out, acc = [], None
+    for w in re.split(r"\s+", text.strip()):
+        lw = w.lower()
+        v = _NUM.get(lw) if lw not in ("первый", "второй", "третий", "полчаса") else None
+        if v is not None:
+            acc = (acc or 0) + v
+            continue
+        if acc is not None:
+            out.append(str(acc))
+            acc = None
+        out.append("+" if lw == "плюс" else w)
+    if acc is not None:
+        out.append(str(acc))
+    return " ".join(out)
+
+
 def _norm(x: str) -> str:
-    x = re.sub(r"\b(F?HD|UHD|4K|SD|UA|int|orig|канал|телеканал)\b", " ", str(x or ""), flags=re.I)
-    return re.sub(r"[^0-9a-zа-яёіїє+]+", " ", x.lower()).strip()
+    x = _words_to_digits(str(x or "").replace("+", " + "))
+    x = re.sub(r"\b(F?HD|UHD|4K|SD|UA|int|orig|канал|телеканал)\b", " ", x, flags=re.I)
+    x = re.sub(r"[^0-9a-zа-яёіїє+]+", " ", x.lower())
+    return re.sub(r"\s*\+\s*", "+", x).strip()
 
 
 async def _resolve(c: Any, tv_id: str, name: str) -> str | None:
@@ -604,15 +648,27 @@ def async_setup_intents(hass: HomeAssistant) -> None:
 # ----- файл фраз -----
 
 def _variants(name: str) -> list[str]:
-    """Как канал могут назвать: полностью, без HD / UA / int, без «канал», цифры словами не трогаем."""
+    """Как канал могут назвать: полностью, без HD / UA / int, без «канал»; 1.2.13 — и с числами словами («1+1» →
+    «один плюс один», «24 канал» → «двадцать четыре канал»: так пишет распознавание речи)."""
     base = re.sub(r"\s+", " ", name.replace("+", " плюс ").replace("&", " и ")).strip()
     out = {name.strip(), base}
+    worded = re.sub(r"\d{1,3}", lambda m: _num_words(int(m.group(0))), base)
+    if worded != base:
+        out.add(worded)
+        ws = re.sub(r"\b(F?HD|UHD|4K|SD|UA|int|orig)\b", "", worded, flags=re.I)
+        ws = re.sub(r"\s+", " ", ws).strip(" .-")
+        if ws:
+            out.add(ws)
+            out.add(re.sub(r"\bканал\b", "", ws, flags=re.I).strip() or ws)
     short = re.sub(r"\b(F?HD|UHD|4K|SD|UA|int|orig)\b", "", base, flags=re.I)
     short = re.sub(r"\s+", " ", short).strip(" .-")
     if short:
         out.add(short)
         out.add(re.sub(r"\bканал\b", "", short, flags=re.I).strip() or short)
-    return sorted(v for v in out if v and len(v) > 1)
+    numw = set(_W1) | set(_W10) | set(_W100) | {"плюс"}
+    # только число («24», «пять») — это номер канала, а не название: такие варианты не берём
+    return sorted(v for v in out if v and len(v) > 1 and not re.fullmatch(r"[\d\s]+", v)
+                  and not all(w in numw for w in v.lower().split()) or "плюс" in v.lower())
 
 
 def _yaml_str(s: str) -> str:
