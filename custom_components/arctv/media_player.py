@@ -272,7 +272,10 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
     @property
     def extra_state_attributes(self) -> dict:
         t = self.tv
-        return {"arctv_mode": tv_mode(t), "lag_minutes": t.get("lag")}
+        out = {"arctv_mode": tv_mode(t), "lag_minutes": t.get("lag")}
+        if t.get("dg"):
+            out["arctv_diag"] = t["dg"]   # 1.1.3: диагностика места показа в архиве (временно)
+        return out
 
     # ----- управление -----
 
