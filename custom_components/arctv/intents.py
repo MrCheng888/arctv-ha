@@ -239,13 +239,18 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
         # источниках (Спальня, Tizen); выключен — включить (только питание, без ArcTV) и запустить
         pw = (getattr(c, "power", None) or {}).get(tv_id)
         st = hass.states.get(pw) if pw else None
-        src = next((x for x in ((st.attributes.get("source_list") or []) if st else []) if str(x).lower() == "lampa"), None)
-        if not pw or not src:
+        if not pw or not st:
             return f"{name}: на этом телевизоре Lampa не запустить"
         if st.state in ("off", "unavailable", "unknown"):
+            # у выключенного Samsung в источниках только TV / HDMI — список приложений он получит после включения
+            if "orsay" in str(tv.get("ver") or "").lower():
+                return f"{name}: на этом телевизоре Lampa не запустить"
             await _svc(hass, "media_player", "turn_on", pw)
-            hass.async_create_background_task(_source_when_on(hass, pw, src), "arctv_voice_lampa")
+            hass.async_create_background_task(_source_when_on(hass, pw, "lampa"), "arctv_voice_lampa")
             return f"{name}: включаю телевизор, потом Lampa"
+        src = _find_source(st, "lampa")
+        if not src:
+            return f"{name}: на этом телевизоре Lampa не запустить"
         await _svc(hass, "media_player", "select_source", pw, source=src)
         return f"{name}: Lampa"
     if kind == "start":
@@ -342,14 +347,22 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
     return "Не понял команду"
 
 
-async def _source_when_on(hass: HomeAssistant, pw: str, src: str) -> None:
-    """Ждём, пока Samsung увидит включённый телевизор (до 90 с), и запускаем приложение (до 3 попыток)."""
+def _find_source(st: Any, want: str) -> str | None:
+    return next((x for x in (st.attributes.get("source_list") or []) if str(x).lower() == want), None) if st else None
+
+
+async def _source_when_on(hass: HomeAssistant, pw: str, want: str) -> None:
+    """Ждём, пока Samsung увидит включённый телевизор и список его приложений (до 90 с), и запускаем (до 3 попыток)."""
+    src = None
     for _ in range(90):
         await asyncio.sleep(1)
         st = hass.states.get(pw)
         if st and st.state not in ("off", "unavailable", "unknown"):
-            break
-    else:
+            src = _find_source(st, want)
+            if src:
+                break
+    if not src:
+        _LOGGER.info("ArcTV: %s — приложения «%s» нет в источниках телевизора", pw, want)
         return
     await asyncio.sleep(4)   # домашний экран ещё загружается
     for attempt in range(3):
