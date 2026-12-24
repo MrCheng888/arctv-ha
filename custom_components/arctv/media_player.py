@@ -145,13 +145,10 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
 
     async def async_set_volume_level(self, volume: float) -> None:
         """Уровень громкости. Orsay (Кухня) по UPnP часто отвечает «Action Failed» (501, проверено 24.12) —
-        тогда шагами: столько нажатий «громче» / «тише», сколько процентов разница (не больше 30)."""
+        тогда шагами «громче» / «тише» с проверкой (_vol_steps)."""
         import time
         s = self._pstate()
         start = s.attributes.get("volume_level") if s else None
-        # от какого уровня считать шаги: идущая установка ещё не отражена Samsung — от заданного прежде
-        if getattr(self, "_vol_tgt", None) is not None and time.monotonic() - self._vol_at < 10:
-            start = self._vol_tgt
         self._vol_tgt, self._vol_at = round(float(volume), 2), time.monotonic()
         self.async_write_ha_state()
         if not getattr(self, "_vol_steps_only", False):
@@ -164,12 +161,47 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
         if start is None:
             self._vol_tgt = None
             raise HomeAssistantError("ArcTV: телевизор не сообщает громкость — уровень не поставить")
-        steps = round((volume - float(start)) * 100)
-        svc = "volume_up" if steps > 0 else "volume_down"
-        for _ in range(min(abs(steps), 30)):
-            await self._power_call(svc)
-            await asyncio.sleep(0.15)
+        # 1.1.18: шагами с проверкой. Гостиная (ES8000) часть нажатий теряет (24.12: 0,20 → 0,41 дошло до 0,29) —
+        # жмём порциями, ждём, пока Samsung сообщит уровень, и добираем остаток. Идёт в фоне; новая установка
+        # прерывает прежнюю.
+        self._vol_gen = getattr(self, "_vol_gen", 0) + 1
+        gen = self._vol_gen
+        self.hass.async_create_background_task(self._vol_steps(gen, round(float(volume) * 100), round(float(start) * 100)), "arctv_volume")
+
+    def _vol_now(self) -> int | None:
+        s = self._pstate()
+        v = s.attributes.get("volume_level") if s else None
+        return round(float(v) * 100) if v is not None else None
+
+    async def _vol_steps(self, gen: int, target: int, cur: int) -> None:
+        import time
+        t0, pressed, stuck = time.monotonic(), 0, 0
+        while gen == self._vol_gen and time.monotonic() - t0 < 40 and pressed < 80:
+            diff = target - cur
+            if diff == 0:
+                break
+            svc = "volume_up" if diff > 0 else "volume_down"
+            for _ in range(min(abs(diff), 5)):
+                if gen != self._vol_gen:
+                    return
+                try:
+                    await self._power_call(svc)
+                except Exception:  # noqa: BLE001
+                    return
+                pressed += 1
+                self._vol_at = time.monotonic()
+                await asyncio.sleep(0.35)
+            await asyncio.sleep(2.5)   # Samsung сообщает уровень с опозданием
+            now = self._vol_now()
+            if now is None:
+                return
+            stuck = stuck + 1 if now == cur else 0
+            if stuck >= 2:
+                break
+            cur = now
             self._vol_at = time.monotonic()
+        if gen == self._vol_gen:
+            self._vol_at = time.monotonic() - 7   # ещё 3 с показываем заданный, потом — что сообщает Samsung
 
     async def async_volume_up(self) -> None:
         await self._power_call("volume_up")
