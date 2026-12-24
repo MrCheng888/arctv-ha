@@ -321,6 +321,28 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
         await _svc(hass, "media_player", "turn_on", mp)
         hass.async_create_background_task(_menu_when_online(hass, c, tv_id), "arctv_voice_menu")
         return f"{name}: запускаю Наталкин кинозал"
+    if kind == "volume":
+        # 1.2.16: громкость — у телевизора (Samsung), ArcTV для неё не нужно (24.12: в Lampa ответ «ArcTV не запущено»)
+        pw = (getattr(c, "power", None) or {}).get(tv_id)
+        pst = hass.states.get(pw) if pw else None
+        if not pst or pst.state in ("off", "unavailable", "unknown"):
+            return f"{name}: телевизор выключен"
+        st = hass.states.get(mp)
+        cur = st.attributes.get("volume_level") if st else None
+        if slots.get("mute") in ("on", "off"):
+            await _svc(hass, "media_player", "volume_mute", mp, is_volume_muted=slots["mute"] == "on")
+            return f"{name}: без звука" if slots["mute"] == "on" else f"{name}: звук включён"
+        lvl = _number(slots.get("level"))
+        if lvl is None and slots.get("dir") in ("up", "down"):
+            step = _number(slots.get("step")) or 5
+            if cur is None:
+                return f"{name}: громкость не известна"
+            lvl = round(float(cur) * 100) + (step if slots["dir"] == "up" else -step)
+        if lvl is None:
+            return "Какую громкость поставить?"
+        lvl = max(0, min(100, lvl))
+        await _svc(hass, "media_player", "volume_set", mp, volume_level=lvl / 100)
+        return f"{name}: громкость {lvl}"
     if not tv.get("online"):
         # 1.2.4: «включи канал …» при выключенном телевизоре — включить (Tizen: питание + запуск ArcTV, как кнопка
         # «Включить»), дождаться ArcTV на связи и включить канал (просьба пользователя 24.12). Orsay по сети не
@@ -373,23 +395,6 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
             return f"{name}: у этого канала нет архива"
         await send_command(c, tv_id, "seek", t=int(t))
         return f"{name}: {'назад' if back else 'вперёд'} на {m} мин"
-    if kind == "volume":
-        st = hass.states.get(mp)
-        cur = st.attributes.get("volume_level") if st else None
-        if slots.get("mute") in ("on", "off"):
-            await _svc(hass, "media_player", "volume_mute", mp, is_volume_muted=slots["mute"] == "on")
-            return f"{name}: без звука" if slots["mute"] == "on" else f"{name}: звук включён"
-        lvl = _number(slots.get("level"))
-        if lvl is None and slots.get("dir") in ("up", "down"):
-            step = _number(slots.get("step")) or 5
-            if cur is None:
-                return f"{name}: громкость не известна"
-            lvl = round(float(cur) * 100) + (step if slots["dir"] == "up" else -step)
-        if lvl is None:
-            return "Какую громкость поставить?"
-        lvl = max(0, min(100, lvl))
-        await _svc(hass, "media_player", "volume_set", mp, volume_level=lvl / 100)
-        return f"{name}: громкость {lvl}"
     if kind == "what":
         if tv.get("mode") in (None, "", "stop") or not tv.get("ch"):
             return f"{name}: меню ArcTV" if tv.get("online") else f"{name}: ArcTV не запущено"
