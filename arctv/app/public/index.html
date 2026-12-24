@@ -44,6 +44,10 @@ button.reset { margin-left: 12px; font-size: 12px; padding: 2px 8px; font-weight
 .bin.on { color: #ff1a1a; }
 .bin.off { color: #ff1a1a; opacity: .5; }
 .bin svg { display: block; }
+.lgb { border: 0; background: none; padding: 0 4px; margin-left: 6px; color: var(--line); cursor: pointer; vertical-align: -3px; font-size: 13px; }
+.lgb:hover { color: var(--mute); }
+.lgb.on { color: var(--acc, #4a90e2); }
+.lgb img { width: 22px; height: 16px; object-fit: contain; vertical-align: -3px; background: #fff2; border-radius: 2px; }
 tr.hid td { color: var(--mute); }
 tr.hid td:nth-child(3) { text-decoration: line-through; }
 form.grid, .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 20px; }
@@ -485,6 +489,11 @@ function renderChannels() {
         (c.cl && !on ? '<span class="muted star-off" title="Закрытая группа — не для Избранного">—</span>' :
         '<button class="star' + (on ? ' on' : '') + '" data-k="' + esc(k) + '" title="' + (on ? 'Убрать' : 'В Избранное') + '">' + (on ? '★' : '☆') + '</button>') + bin + '</td>' +
         '<td class="n">' + (c.h ? '' : c.n) + '</td><td>' + esc(c.name) + (c.rec ? '<span class="tag">архив ' + c.rec + ' дн</span>' : '') +
+        // свой логотип канала (1.2.2): картинка — свой задан; значок — как у провайдера
+        (function () { var my = (SET.values.CHANNEL_LOGOS || {})[k];
+          return '<button class="lgb' + (my ? ' on' : '') + '" type="button" data-logo="' + esc(k) + '" data-prov="' + esc(c.lg || '') + '" title="' +
+            (my ? 'Свой логотип: ' + esc(my) : 'Логотип провайдера' + (c.lg ? ': ' + esc(c.lg) : ' — нет')) + '. Нажмите, чтобы задать свой">' +
+            (my ? '<img alt="" src="' + esc(my) + '">' : '🖼') + '</button>'; })() +
         '</td><td class="mv">' +
         (canSort ? '<button class="arr" type="button" data-mv="-1" title="Выше">▲</button><button class="arr" type="button" data-mv="1" title="Ниже">▼</button>' : '') + '</td></tr>');
     });
@@ -1098,6 +1107,19 @@ $('chans').addEventListener('click', function (e) {
     if (!confirm('Вернуть в группе «' + g + '» порядок каналов, как у провайдера?')) { return; }
     delete o[g];
     api('POST', '/api/settings', { CHANNEL_ORDER: o }).then(function (s) { SET = s; load(); });
+    return;
+  }
+  var lb = e.target.closest('button[data-logo]');
+  if (lb) {
+    // свой логотип канала (1.2.2): адрес картинки; пусто — как у провайдера
+    var lk = lb.getAttribute('data-logo'), lo = JSON.parse(JSON.stringify(SET.values.CHANNEL_LOGOS || {})), prov = lb.getAttribute('data-prov');
+    var u = prompt('Свой логотип канала — адрес картинки (http…, PNG/JPG).\nПусто — как у провайдера' + (prov ? ':\n' + prov : ' (у провайдера нет)'), lo[lk] || '');
+    if (u === null) { return; }
+    u = u.trim();
+    if (u && !/^https?:\/\/\S+$/i.test(u)) { alert('Нужен адрес, который начинается с http:// или https://'); return; }
+    if (u) { lo[lk] = u; } else { delete lo[lk]; }
+    lb.disabled = true;
+    api('POST', '/api/settings', { CHANNEL_LOGOS: lo }).then(function (s) { SET = s; load(); });
     return;
   }
   var h = e.target.closest('button[data-hide]');

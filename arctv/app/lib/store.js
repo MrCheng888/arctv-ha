@@ -81,7 +81,8 @@ const PL_DEFAULTS = {
   HIDDEN_CHANNELS: [],         // скрытые каналы (ключ tvg-id|название) — телевизорам не отдаются
   GROUP_ORDER: [],             // свой порядок групп (названия); остальные — после, в порядке плейлиста
   CHANNEL_ORDER: {},           // свой порядок каналов: {группа: [ключи]}; новые каналы — в конце группы
-  GROUP_NAMES: {}              // свои имена групп (0.7.2): {имя у провайдера: своё}; остальные настройки — по имени провайдера
+  GROUP_NAMES: {},             // свои имена групп (0.7.2): {имя у провайдера: своё}; остальные настройки — по имени провайдера
+  CHANNEL_LOGOS: {}            // свои логотипы каналов (1.2.2): {ключ канала tvg-id|название: адрес картинки}
 };
 const PL_KEYS = Object.keys(PL_DEFAULTS);
 const SOURCE_KEYS = ['SOURCES', 'REFRESH_HOURS', 'EPG_PAST_HOURS', 'EPG_FUTURE_HOURS', 'ADULT_KEYWORDS', 'HOLIDAYS', 'DOOR', 'CAMS', 'NOTIFY'];
@@ -185,6 +186,15 @@ function cleanValue(k, v) {
     for (const g of Object.keys(v).slice(0, 1000)) {
       const n = String(v[g] == null ? '' : v[g]).replace(/[\t\r\n"]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
       if (n && n !== g) { o[String(g).slice(0, 300)] = n; }
+    }
+    return o;
+  }
+  if (k === 'CHANNEL_LOGOS') {                       // {ключ канала: http(s)-адрес}; пустой — как у провайдера
+    if (!v || typeof v !== 'object' || Array.isArray(v)) { return undefined; }
+    const o = {};
+    for (const c of Object.keys(v).slice(0, 2000)) {
+      const u = String(v[c] == null ? '' : v[c]).trim();
+      if (/^https?:\/\/[^\s"]{3,1000}$/i.test(u)) { o[String(c).slice(0, 300)] = u; }
     }
     return o;
   }

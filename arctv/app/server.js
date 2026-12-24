@@ -521,7 +521,7 @@ async function route(req, res) {
       // группы в своём порядке (для выбора основная / расширенная / закрытая / скрытая)
       groups: id ? Array.from(new Set(orderedChannels(id).map((c) => c.group))) : [],
       groupsOrig: x && x.parsed ? Array.from(new Set(x.parsed.channels.map((c) => c.group))) : [],
-      channels: x && x.parsed ? m3u.numbered(orderedChannels(id), (g) => kindOf(ps, g), (c) => isHidden(ps, c)).map((c) => ({ n: c.num, name: c.name, id: c.tvgId, g: c.group, rec: c.rec, cl: c.closed, k: c.kind, h: c.hid })) : []
+      channels: x && x.parsed ? m3u.numbered(orderedChannels(id), (g) => kindOf(ps, g), (c) => isHidden(ps, c)).map((c) => ({ n: c.num, name: c.name, id: c.tvgId, g: c.group, rec: c.rec, cl: c.closed, k: c.kind, h: c.hid, lg: c.logo || '' })) : []
     });
     return;
   }
@@ -544,7 +544,7 @@ async function route(req, res) {
       if (JSON.stringify(store.getSettings().DOOR) !== doorWas) { door.check(); }   // домофон включили — вдруг вызов уже идёт
       if (b.HOLIDAYS) { door.bump(); }
       // 1.1.5: скрытие, порядок, имена, группы — телевизоры сразу сверят отпечаток плейлиста
-      if (['HIDDEN_CHANNELS', 'HIDDEN_GROUPS', 'GROUP_ORDER', 'CHANNEL_ORDER', 'GROUP_NAMES', 'CLOSED_GROUPS', 'EXT_GROUPS', 'ADULT_KEYWORDS'].some((k) => k in b)) { setTimeout(() => door.bump(), 300); }   // календарь праздников изменён — телевизоры заберут сразу (1.0.18, holAt в ответе домофона)
+      if (['HIDDEN_CHANNELS', 'HIDDEN_GROUPS', 'GROUP_ORDER', 'CHANNEL_ORDER', 'GROUP_NAMES', 'CHANNEL_LOGOS', 'CLOSED_GROUPS', 'EXT_GROUPS', 'ADULT_KEYWORDS'].some((k) => k in b)) { setTimeout(() => door.bump(), 300); }   // календарь праздников изменён — телевизоры заберут сразу (1.0.18, holAt в ответе домофона)
       // удалённые плейлисты: их настройки, Избранное, сохранения и файлы
       const idsAfter = new Set(store.getSettings().SOURCES.map((x) => x.id));
       for (const old of idsBefore) { if (!idsAfter.has(old)) { store.dropPl(old); cache.forget(old); } }
@@ -713,7 +713,7 @@ const plCache = new Map();
 function tvPlaylist(id, dev) {
   const x = cache.S(id), ps = store.plSettings(id), noCl = !store.closedAllowed(dev), noExt = !store.extAllowed(dev),
     hidG = ps.HIDDEN_GROUPS, hidC = ps.HIDDEN_CHANNELS, gOrd = ps.GROUP_ORDER, cOrd = ps.CHANNEL_ORDER;
-  if (!noCl && !noExt && !hidG.length && !hidC.length && !gOrd.length && !Object.keys(cOrd).length && !Object.keys(ps.GROUP_NAMES).length) { return x.gz; }
+  if (!noCl && !noExt && !hidG.length && !hidC.length && !gOrd.length && !Object.keys(cOrd).length && !Object.keys(ps.GROUP_NAMES).length && !Object.keys(ps.CHANNEL_LOGOS || {}).length) { return x.gz; }
   const key = [id, x.at, noCl, noExt, store.getSettings().ADULT_KEYWORDS.join(','), JSON.stringify(ps)].join('|');
   if (!plCache.has(key)) {
     if (plCache.size > 8) { plCache.clear(); }
@@ -724,9 +724,9 @@ function tvPlaylist(id, dev) {
       cr.set(c.group + '\n' + m3u.chKey(c), cr.size);
     }
     const big = 1e9;
-    plCache.set(key, zlib.gzipSync(m3u.applyNames(m3u.rebuild(x.text || '',
+    plCache.set(key, zlib.gzipSync(m3u.applyLogos(m3u.applyNames(m3u.rebuild(x.text || '',
       (g, k) => hidG.indexOf(g) < 0 && !hc.has(k) && !(noCl && isClosed(ps, g)) && !(noExt && kindOf(ps, g) === 'ext'),
-      (g, k) => [gr.has(g) ? gr.get(g) : big, cr.has(g + '\n' + k) ? cr.get(g + '\n' + k) : big]), ps.GROUP_NAMES)));
+      (g, k) => [gr.has(g) ? gr.get(g) : big, cr.has(g + '\n' + k) ? cr.get(g + '\n' + k) : big]), ps.GROUP_NAMES), ps.CHANNEL_LOGOS)));
   }
   return plCache.get(key);
 }
@@ -748,9 +748,9 @@ function exportM3u(id, epgUrl) {
   }
   const big = 1e9;
   // свои имена групп — уже после номеров (номера считаются по именам провайдера)
-  return m3u.applyNames(m3u.exportText(x.text || '', exportKeep(id),
+  return m3u.applyLogos(m3u.applyNames(m3u.exportText(x.text || '', exportKeep(id),
     (g, k) => [gr.has(g) ? gr.get(g) : big, cr.has(g + '\n' + k) ? cr.get(g + '\n' + k) : big],
-    (g, k) => num.get(g + '\n' + k) || 0, epgUrl), ps.GROUP_NAMES);
+    (g, k) => num.get(g + '\n' + k) || 0, epgUrl), ps.GROUP_NAMES), ps.CHANNEL_LOGOS);
 }
 // Программа для других плееров: только каналы из exportM3u; готовая хранится до новой программы или смены групп
 const exCache = new Map();

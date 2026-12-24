@@ -236,4 +236,18 @@ function applyNames(text, names) {
   return lines.join('\n');
 }
 
-module.exports = { parse, numbered, filterText, chKey, ordered, rebuild, exportText, applyNames };
+// Свои логотипы каналов (1.2.2): logos {ключ tvg-id|название: адрес} → tvg-logo в строке #EXTINF
+function applyLogos(text, logos) {
+  if (!logos || !Object.keys(logos).length) { return text; }
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line.startsWith('#EXTINF')) { continue; }
+    const p = splitExtinf(line), a = attrs(p.head);
+    const key = (a['tvg-id'] || '') + '|' + (decodeEntities(p.name) || a['tvg-name'] || 'Канал');
+    if (logos[key]) { lines[i] = '#EXTINF:' + setAttr(p.head, 'tvg-logo', logos[key]) + ',' + p.name; }
+  }
+  return lines.join('\n');
+}
+
+module.exports = { parse, numbered, filterText, chKey, ordered, rebuild, exportText, applyNames, applyLogos };
