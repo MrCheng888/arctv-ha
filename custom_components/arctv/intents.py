@@ -150,9 +150,25 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
     tv_id, name = tv["id"], _say(tv)
     mp = _entity(hass, tv_id)
     if kind == "power":
+        # 1.2.5: «включи телевизор» — только питание (объект Samsung), ArcTV не запускаем (решено пользователем 24.12:
+        # телевизор, «Наталкин кинозал» и канал — три разные команды)
         on = slots.get("state") != "off"
-        await _svc(hass, "media_player", "turn_on" if on else "turn_off", mp)
-        return f"{name}: включаю" if on else f"{name}: выключаю"
+        pw = (getattr(c, "power", None) or {}).get(tv_id)
+        if not pw:
+            return f"{name}: не настроено питание (ArcTV → Настроить)"
+        await _svc(hass, "media_player", "turn_on" if on else "turn_off", pw)
+        return f"{name}: включаю телевизор" if on else f"{name}: выключаю телевизор"
+    if kind == "start":
+        # «Включи Наталкин кинозал» — запустить ArcTV (выключен — включить и запустить, как кнопка «Включить»)
+        # и выйти в меню; уже запущено — в меню
+        if tv.get("online"):
+            await send_command(c, tv_id, "menu")
+            return f"{name}: Наталкин кинозал, меню"
+        if "orsay" in str(tv.get("ver") or "").lower():
+            return f"{name}: на этом телевизоре Наталкин кинозал запускается только пультом"
+        await _svc(hass, "media_player", "turn_on", mp)
+        hass.async_create_background_task(_menu_when_online(hass, c, tv_id), "arctv_voice_menu")
+        return f"{name}: запускаю Наталкин кинозал"
     if not tv.get("online"):
         # 1.2.4: «включи канал …» при выключенном телевизоре — включить (Tizen: питание + запуск ArcTV, как кнопка
         # «Включить»), дождаться ArcTV на связи и включить канал (просьба пользователя 24.12). Orsay по сети не
@@ -227,6 +243,27 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
             s += f", архив, отставание {lag} мин"
         return s
     return "Не понял команду"
+
+
+async def _menu_when_online(hass: HomeAssistant, c: Any, tv_id: str) -> None:
+    """После запуска ArcTV — в меню (приложение само продолжает прежний канал)."""
+    from .entity import send_command
+    for _ in range(90):
+        await asyncio.sleep(1)
+        t = c.tv(tv_id) or {}
+        if t.get("online") and t.get("ctl"):
+            break
+    else:
+        return
+    for attempt in range(3):
+        await asyncio.sleep(3 if attempt == 0 else 6)
+        try:
+            await send_command(c, tv_id, "menu")
+        except Exception:  # noqa: BLE001
+            continue
+        await asyncio.sleep(4)
+        if (c.tv(tv_id) or {}).get("mode") in (None, "", "stop"):
+            return
 
 
 async def _channel_when_online(hass: HomeAssistant, c: Any, tv_id: str, slots: dict) -> None:
@@ -325,7 +362,8 @@ class ArcTVRoomHandler(intent.IntentHandler):
 
 
 HANDLERS = [
-    ("ArcTVPower", "power", "Включить или выключить телевизор ArcTV (state: on / off)", {"state": cv.string}),
+    ("ArcTVPower", "power", "Включить или выключить сам телевизор (только питание, без приложения; state: on / off)", {"state": cv.string}),
+    ("ArcTVStart", "start", "Запустить «Наталкин кинозал» (приложение ArcTV) на телевизоре и выйти в его меню; телевизор выключен — включить", None),
     ("ArcTVChannel", "channel", "Включить телеканал на телевизоре ArcTV (Спальня, Кухня, Гостиная) по названию (ck — ключ канала) или номеру (number). Для телевизора и телеканалов — эта команда, а не музыка и не радио",
      {"ck": cv.string, "number": vol.Any(cv.string, int)}),
     ("ArcTVChannelNext", "chnext", "Следующий канал на телевизоре ArcTV", None),
@@ -442,17 +480,22 @@ intents:
   ArcTVPower:
     data:
       - sentences:
-          - "(включи|включай|вруби) (телевизор|телек|тв|ark tv|арк тв) [<room>]"
+          - "(включи|включай|вруби) (телевизор|телек|тв) [<room>]"
           - "<room> (включи|включай) (телевизор|телек|тв)"
           - "(включи|включай|вруби) <room> (телевизор|телек|тв)"
         slots:
           state: "on"
       - sentences:
-          - "(выключи|выключай|выруби) (телевизор|телек|тв|ark tv|арк тв) [<room>]"
+          - "(выключи|выключай|выруби) (телевизор|телек|тв) [<room>]"
           - "<room> (выключи|выключай) (телевизор|телек|тв)"
           - "(выключи|выключай|выруби) <room> (телевизор|телек|тв)"
         slots:
           state: "off"
+  ArcTVStart:
+    data:
+      - sentences:
+          - "[<please>] (включи|включай|запусти|открой|давай) (наталкин кинозал|наташин кинозал|кинозал|арк тв|ark tv|arctv|арктв) [<room>]"
+          - "(наталкин кинозал|кинозал) [<room>]"
   ArcTVChannel:
     data:
       - sentences:
