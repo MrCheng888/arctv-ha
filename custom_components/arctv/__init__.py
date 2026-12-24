@@ -114,9 +114,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ArcTVConfigEntry) -> bo
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
-async def async_remove_config_entry_device(hass: HomeAssistant, entry: ArcTVConfigEntry, device: dr.DeviceEntry) -> bool:
-    """Кнопка «Удалить» в HA: только для телевизора, которого нет на сервере (иначе он появится снова)."""
-    tv = _tv_id(device)
-    if tv is None or tv == SERVER_ID:
-        return False
-    return entry.runtime_data.tv(tv) is None
+# 1.1.14: без async_remove_config_entry_device — кнопки «Удалить устройство» на странице телевизора нет (просьба
+# пользователя 24.12). Удалённые или запрещённые на сервере телевизоры интеграция убирает сама (_prune).
