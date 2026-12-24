@@ -75,7 +75,7 @@ function report(dev, b, ip) {
     ps: Math.max(0, Math.round(+b.ps || 0)), pe: Math.max(0, Math.round(+b.pe || 0)), arch: b.arch ? 1 : 0,
     off: Math.min(0, Math.round(+b.off || 0)), pos: Math.max(0, Math.round(+b.pos || 0)), th: str(b.th, 40),
     // 1.1.3: диагностика места показа в архиве — [[через с, curMs с, с открытия с, место − начало с, подключение с], …]
-    dg: Array.isArray(b.dg) ? b.dg.slice(0, 5).map((r) => (Array.isArray(r) ? r.slice(0, 6).map((n) => Math.round((+n || 0) * 10) / 10) : [])) : []
+    dg: Array.isArray(b.dg) ? b.dg.slice(0, 10).map((r) => (Array.isArray(r) ? r.slice(0, 6).map((n) => Math.round((+n || 0) * 10) / 10) : [])) : []
   };
   const changed = JSON.stringify(v) !== JSON.stringify(x.v);
   x.v = v; x.at = now; x.ip = str(ip, 60);
