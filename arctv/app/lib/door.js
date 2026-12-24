@@ -128,10 +128,15 @@ function key() {
 function keyOk(k) { const c = cfg(); return !!(c.key && k && String(k) === c.key); }
 
 // Состояние для телевизора: показывать ли окно (домофон включён, флажок в карточке телевизора)
+// 1.1.5: дополнительные поля ответа от server.js (отпечатки плейлистов этого телевизора: plv)
+let extra = null;
+function setExtra(fn) { extra = fn; }
+
 function view(dev) {
   const show = enabled() && store.doorAllowed(dev);
   return Object.assign({ seq: S.seq, active: show && S.active, ringAt: S.ringAt, status: S.status, statusAt: S.statusAt, on: show, fps: fps(), now: Date.now() },
-    notify.view(dev), remote.view(dev), { holAt: (store.getSettings()._holAt || 0) + holidays.REV });   // праздники — сразу на ТВ (1.0.18)
+    notify.view(dev), remote.view(dev), { holAt: (store.getSettings()._holAt || 0) + holidays.REV },   // праздники — сразу на ТВ (1.0.18)
+    extra ? (() => { try { return extra(dev) || {}; } catch (e) { return {}; } })() : {});
 }
 
 // Ожидающий запрос: ответ сразу, если у телевизора старый seq, иначе — при изменении или через 25 с
@@ -190,4 +195,4 @@ function status() {
     tvs: waiters.length, key: key(), host: process.env.HOSTNAME || '' };   // в HA имя контейнера = имя дополнения (9a2b6b82-arctv)
 }
 
-module.exports = { bump, event, ring, end, wait, view, command, snapshot, check, status, keyOk, key, frame: () => (S.active ? S.frame : null), S };
+module.exports = { setExtra, bump, event, ring, end, wait, view, command, snapshot, check, status, keyOk, key, frame: () => (S.active ? S.frame : null), S };

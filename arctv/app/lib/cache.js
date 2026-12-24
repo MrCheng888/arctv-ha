@@ -36,11 +36,17 @@ function log(...a) {
   console.log(d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()), ...a);
 }
 
+// 1.1.5: плейлист у провайдера изменился — server.js будит телевизоры (они сравнят отпечаток и обновятся)
+let onChange = null;
+function setOnChange(fn) { onChange = fn; }
+
 function setText(x, text, at) {
+  const changed = x.text !== undefined && x.text !== null && x.text !== text;
   x.text = text;
   x.gz = zlib.gzipSync(text);
   x.parsed = m3u.parse(text);
   x.at = at;
+  if (changed && onChange) { setImmediate(() => { try { onChange(x.id); } catch (e) {} }); }
 }
 
 function count(x) {
@@ -291,4 +297,4 @@ function forget(id) {
   saveMeta();
 }
 
-module.exports = { C, S, restore, refresh, schedule, startup, progress, epgPart, status, log, descOf, forget };
+module.exports = { setOnChange, C, S, restore, refresh, schedule, startup, progress, epgPart, status, log, descOf, forget };

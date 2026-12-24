@@ -542,7 +542,9 @@ async function route(req, res) {
       const doorWas = JSON.stringify(store.getSettings().DOOR);
       store.saveSettings(b, +b.pl || id);
       if (JSON.stringify(store.getSettings().DOOR) !== doorWas) { door.check(); }   // домофон включили — вдруг вызов уже идёт
-      if (b.HOLIDAYS) { door.bump(); }   // календарь праздников изменён — телевизоры заберут сразу (1.0.18, holAt в ответе домофона)
+      if (b.HOLIDAYS) { door.bump(); }
+      // 1.1.5: скрытие, порядок, имена, группы — телевизоры сразу сверят отпечаток плейлиста
+      if (['HIDDEN_CHANNELS', 'HIDDEN_GROUPS', 'GROUP_ORDER', 'CHANNEL_ORDER', 'GROUP_NAMES', 'CLOSED_GROUPS', 'EXT_GROUPS', 'ADULT_KEYWORDS'].some((k) => k in b)) { setTimeout(() => door.bump(), 300); }   // календарь праздников изменён — телевизоры заберут сразу (1.0.18, holAt в ответе домофона)
       // удалённые плейлисты: их настройки, Избранное, сохранения и файлы
       const idsAfter = new Set(store.getSettings().SOURCES.map((x) => x.id));
       for (const old of idsBefore) { if (!idsAfter.has(old)) { store.dropPl(old); cache.forget(old); } }
@@ -558,6 +560,7 @@ async function route(req, res) {
     if (!authorized(req)) { needAuth(res); return; }
     const b = await readBody(req);
     const r = store.saveDevice(String(b.dev || ''), b);
+    setTimeout(() => door.bump(), 300);   // 1.1.5: разрешения групп телевизора могли измениться — сверит плейлист
     if (!r) { send(res, 404, { error: 'Нет такого телевизора' }); return; }
     send(res, 200, { ok: true, devices: store.listDevices() });
     return;
@@ -677,6 +680,32 @@ function orderedChannels(id) {
   const ps = store.plSettings(id);
   return m3u.ordered(channelsOf(id), ps.GROUP_ORDER, ps.CHANNEL_ORDER);
 }
+
+// 1.1.5: отпечаток плейлиста, как его получает телевизор (тот же расчёт в приложении — U.hash): не совпал —
+// телевизор тихо скачивает новый. Считается по распакованному тексту, один раз на каждый вариант.
+const plvMemo = new WeakMap();
+function plHash(gz) {
+  if (!gz) { return ''; }
+  let h = plvMemo.get(gz);
+  if (h === undefined) {
+    const t = zlib.gunzipSync(gz).toString('utf8').replace(/^\uFEFF/, '');
+    let v = 5381;
+    for (let i = 0; i < t.length; i++) { v = (v * 33 + t.charCodeAt(i)) % 4294967296; }
+    h = v.toString(16);
+    plvMemo.set(gz, h);
+  }
+  return h;
+}
+function plvFor(dev) {
+  if (!dev || !store.isAllowed(dev)) { return {}; }
+  const o = {};
+  for (const src of store.getSettings().SOURCES) {
+    if (cache.S(src.id).gz) { o[src.id] = plHash(tvPlaylist(src.id, dev)); }
+  }
+  return Object.keys(o).length ? { plv: o } : {};
+}
+door.setExtra(plvFor);
+cache.setOnChange(() => door.bump());
 
 // Плейлист для телевизора (сжатый): без скрытых групп и каналов; телевизору без закрытых групп — и без них.
 // Готовые варианты хранятся до следующего обновления плейлиста или смены настроек групп.
