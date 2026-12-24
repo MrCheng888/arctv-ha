@@ -217,14 +217,21 @@ async def _svc(hass: HomeAssistant, domain: str, service: str, entity_id: str, *
     await hass.services.async_call(domain, service, {"entity_id": entity_id, **data}, blocking=True)
 
 
-def _say(tv: dict) -> str:
-    return str(tv.get("name") or "телевизор")
+def _say(tv: dict | None) -> str:
+    return str((tv or {}).get("name") or "телевизор")
+
+
+def _clean_msg(m: Any) -> str:
+    return re.sub(r"\s+", " ", str(m or "")).strip(" ,.:—-\"«»")
 
 
 async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> str:
     from .entity import send_command
-    tv_id, name = tv["id"], _say(tv)
-    mp = _entity(hass, tv_id)
+    if tv is None:   # сообщение на все телевизоры
+        tv_id, name, mp = "", "Все телевизоры", None
+    else:
+        tv_id, name = tv["id"], _say(tv)
+        mp = _entity(hass, tv_id)
     if kind == "power":
         # 1.2.5: «включи телевизор» — только питание (объект Samsung), ArcTV не запускаем (решено пользователем 24.12:
         # телевизор, «Наталкин кинозал» и канал — три разные команды)
@@ -234,6 +241,12 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
             return f"{name}: не настроено питание (ArcTV → Настроить)"
         await _svc(hass, "media_player", "turn_on" if on else "turn_off", pw)
         return f"{name}: включаю телевизор" if on else f"{name}: выключаю телевизор"
+    if kind == "notify":
+        msg, color = _clean_msg(slots.get("message")), slots.get("color")
+        if not msg:
+            return "Какой текст показать?"
+        await c.api.notify(msg, None, None if tv is None else tv_id, color if color in ("red", "yellow", "green", "blue") else None)
+        return f"{name}: показываю сообщение"
     if kind == "lampa":
         # 1.2.9: приложение Lampa (просьба пользователя 24.12) — у телевизоров, где интеграция Samsung видит его в
         # источниках (Спальня, Tizen); выключен — включить (только питание, без ArcTV) и запустить
@@ -465,8 +478,50 @@ class ArcTVHandler(intent.IntentHandler):
         return await run(hass, intent_obj, self.kind, room, slots)
 
 
+_ALL = r"(на всех (телевизорах|тв|экранах)|на все телевизоры|везде|всем)"
+
+
+def _split_msg(hass: HomeAssistant, slots: dict, room: str | None) -> tuple[dict, str | None]:
+    """Текст сообщения (свободный) мог захватить «на кухне» / «на всех телевизорах» в начале или в конце — вынимаем."""
+    msg = _clean_msg(slots.get("message"))
+    words = sorted({w for ws in _rooms(hass).values() for w in ws} | {n.lower() for n in _rooms(hass)}, key=len, reverse=True)
+    changed = True
+    while changed and msg:
+        changed = False
+        m = re.search(r"(^|\s)" + _ALL + r"$", msg, flags=re.I) or re.match(r"^" + _ALL + r"(\s|$)", msg, flags=re.I)
+        if m:
+            slots["all"] = "all"
+            msg = _clean_msg(msg[:m.start()] if m.start() > 0 else msg[m.end():])
+            changed = True
+            continue
+        for w in words:
+            m = re.search(r"(^|\s)(в|во|на)\s+" + re.escape(w) + r"$", msg, flags=re.I) or \
+                re.match(r"^(в|во|на)\s+" + re.escape(w) + r"(\s|$)", msg, flags=re.I)
+            if m:
+                room = room or w
+                msg = _clean_msg(msg[:m.start()] if m.start() > 0 else msg[m.end():])
+                changed = True
+                break
+    slots["message"] = msg
+    return slots, room
+
+
 async def run(hass: HomeAssistant, intent_obj: intent.Intent, kind: str, room: str | None, slots: dict) -> intent.IntentResponse:
     resp = intent_obj.create_response()
+    if kind == "notify":
+        slots, room = _split_msg(hass, dict(slots), room)
+        if slots.get("all") or str(room or "").lower() in ("все", "всех", "all"):
+            c = (_coordinators(hass) or [None])[0]
+            _pending.clear()
+            if not c:
+                resp.async_set_speech("Нет связи с сервером ArcTV")
+                return resp
+            try:
+                text = await _do(hass, "notify", c, None, slots)
+            except Exception as err:  # noqa: BLE001
+                text = f"Не получилось ({err})"
+            resp.async_set_speech(text)
+            return resp
     found = _tv_by_room(hass, room) if room else None
     if not found:
         if len(_tvs(hass)) == 1 and not room:
@@ -474,7 +529,10 @@ async def run(hass: HomeAssistant, intent_obj: intent.Intent, kind: str, room: s
         else:
             _pending.clear()
             _pending.update({"kind": kind, "slots": slots, "at": time.monotonic()})
-            resp.async_set_speech(_ask(hass) if not room else f"Не нашёл телевизор «{room}». {_ask(hass)}")
+            q = _ask(hass)
+            if kind == "notify":
+                q = q[:-1] + ", или на всех?"
+            resp.async_set_speech(q if not room else f"Не нашёл телевизор «{room}». {q}")
             return resp
     _pending.clear()
     c, tv = found
@@ -507,6 +565,8 @@ class ArcTVRoomHandler(intent.IntentHandler):
 
 HANDLERS = [
     ("ArcTVPower", "power", "Включить или выключить сам телевизор (только питание, без приложения; state: on / off)", {"state": cv.string}),
+    ("ArcTVNotify", "notify", "Показать сообщение на телевизоре ArcTV: message — текст; room — комната, или all = \"all\" — на всех телевизорах; color — red / yellow / green / blue (необязательно)",
+     {"message": cv.string, "all": cv.string, "color": cv.string}),
     ("ArcTVLampa", "lampa", "Запустить приложение Lampa на телевизоре (где оно есть); телевизор выключен — включить", None),
     ("ArcTVStart", "start", "Запустить «Наталкин кинозал» (приложение ArcTV) на телевизоре и выйти в его меню; телевизор выключен — включить", None),
     ("ArcTVChannel", "channel", "Включить телеканал на телевизоре ArcTV (Спальня, Кухня, Гостиная) по названию (name, например «Еда», «HGTV») или номеру (number). Для телевизора и телеканалов — эта команда, а не музыка и не радио",
@@ -639,6 +699,13 @@ intents:
           - "(выключи|выключай|выруби) <room> (телевизор|телек|тв)"
         slots:
           state: "off"
+  ArcTVNotify:
+    data:
+      - sentences:
+          - "(покажи|выведи|напиши|отправь|передай) [<onall>] [{arctv_color:color}] (сообщение|уведомление|надпись|текст) [<onall>] {arctv_message:message}"
+          - "(покажи|выведи|напиши|отправь|передай) [{arctv_color:color}] (сообщение|уведомление|надпись|текст) <ontv> {arctv_message:message}"
+          - "(напиши|выведи) (на телевизоре|на тв|на экране) {arctv_message:message}"
+          - "(напиши|выведи|покажи) <onall> {arctv_message:message}"
   ArcTVLampa:
     data:
       - sentences:
@@ -768,6 +835,7 @@ intents:
       - sentences:
           - "<room>"
           - "(там|это) <room>"
+          - "{arctv_all:room}"
 lists:
   room:
     values:
@@ -775,6 +843,22 @@ lists:
   arctv_channel:
     values:
 @CHANNELS@
+  arctv_message:
+    wildcard: true
+  arctv_color:
+    values:
+      - in: "(красное|красным|красный|красного)"
+        out: "red"
+      - in: "(жёлтое|желтое|жёлтым|желтым|жёлтый|желтый)"
+        out: "yellow"
+      - in: "(зелёное|зеленое|зелёным|зеленым|зелёный|зеленый)"
+        out: "green"
+      - in: "(синее|синим|синий|голубое)"
+        out: "blue"
+  arctv_all:
+    values:
+      - in: "(на всех (телевизорах|тв|экранах)|на все телевизоры|везде|всем)"
+        out: "all"
   arctv_number:
     range:
       from: 0
@@ -784,6 +868,7 @@ expansion_rules:
   please: "(пожалуйста|будь добр|ну)"
   tv: "(телевизор|телевизоре|на телевизоре|телек|телеке|тв|арк тв|ark tv)"
   ontv: "(на телевизоре|по телевизору|телевизора|на телеке|на тв)"
+  onall: "{arctv_all:all}"
   ontvv: "(телевизора|на телевизоре|телека|на телеке|тв|на тв|в телевизоре|у телевизора)"
   pct: "(процентов|процента|процент|%)"
 """
