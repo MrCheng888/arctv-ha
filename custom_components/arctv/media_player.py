@@ -181,7 +181,7 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
             if diff == 0:
                 break
             svc = "volume_up" if diff > 0 else "volume_down"
-            for _ in range(min(abs(diff), 5)):
+            for _ in range(min(abs(diff), 30)):   # 1.1.19: одной серией (замер 24.12: с паузой 0,3 с ES8000 не теряет ни одного, 0,15 с — половину)
                 if gen != self._vol_gen:
                     return
                 try:
@@ -190,7 +190,7 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
                     return
                 pressed += 1
                 self._vol_at = time.monotonic()
-                await asyncio.sleep(0.35)
+                await asyncio.sleep(0.3)
             await asyncio.sleep(2.5)   # Samsung сообщает уровень с опозданием
             now = self._vol_now()
             if now is None:
