@@ -44,8 +44,9 @@ button.reset { margin-left: 12px; font-size: 12px; padding: 2px 8px; font-weight
 .bin.on { color: #ff1a1a; }
 .bin.off { color: #ff1a1a; opacity: .5; }
 .bin svg { display: block; }
-.lgb { border: 0; background: none; padding: 0 4px; margin-left: 6px; color: var(--line); cursor: pointer; vertical-align: -3px; font-size: 13px; }
-.lgb:hover { color: var(--mute); }
+.lgb { border: 1px solid var(--line); border-radius: 4px; background: none; padding: 1px 5px; margin-left: 8px; color: var(--mute); cursor: pointer; vertical-align: -1px; font-size: 11px; line-height: 14px; }
+.lgb svg { vertical-align: -2px; margin-right: 3px; }
+.lgb:hover { color: var(--fg, #fff); border-color: var(--mute); }
 .lgb.on { color: var(--acc, #4a90e2); }
 .lgb img { width: 22px; height: 16px; object-fit: contain; vertical-align: -3px; background: #fff2; border-radius: 2px; }
 tr.hid td { color: var(--mute); }
@@ -451,6 +452,7 @@ function renderStatus() {
 }
 
 // значок корзины
+var PIC = '<svg width="13" height="11" viewBox="0 0 13 11" fill="none" stroke="currentColor" stroke-width="1.3"><rect x=".7" y=".7" width="11.6" height="9.6" rx="1.5"/><path d="M1 9l3.5-3.5 2.5 2.5 2-2L12 9"/><circle cx="9" cy="3.5" r="1"/></svg>';
 var BIN = '<svg width="15" height="16" viewBox="0 0 15 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 4h12M5.5 4V2.2h4V4M3 4l.8 10h7.4L12 4M6 7v4.5M9 7v4.5"/></svg>';
 function favKey(c) { return (c.id || '') + '|' + c.name; }
 
@@ -493,7 +495,7 @@ function renderChannels() {
         (function () { var my = (SET.values.CHANNEL_LOGOS || {})[k];
           return '<button class="lgb' + (my ? ' on' : '') + '" type="button" data-logo="' + esc(k) + '" data-prov="' + esc(c.lg || '') + '" title="' +
             (my ? 'Свой логотип: ' + esc(my) : 'Логотип провайдера' + (c.lg ? ': ' + esc(c.lg) : ' — нет')) + '. Нажмите, чтобы задать свой">' +
-            (my ? '<img alt="" src="' + esc(my) + '">' : '🖼') + '</button>'; })() +
+            (my ? '<img alt="" src="' + esc(my) + '">' : PIC + 'логотип') + '</button>'; })() +
         '</td><td class="mv">' +
         (canSort ? '<button class="arr" type="button" data-mv="-1" title="Выше">▲</button><button class="arr" type="button" data-mv="1" title="Ниже">▼</button>' : '') + '</td></tr>');
     });
