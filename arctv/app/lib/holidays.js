@@ -98,6 +98,6 @@ function iconList() {
 }
 
 // Номер набора рисунков: менять при изменении рисунков — телевизоры заберут новые (входит в holAt)
-const REV = 3;   // 3 — объёмные PNG и флаг Украины (1.0.10)
+const REV = 4;   // 4 — восьмиконечная звезда вместо семиконечной (1.2.5, 24.12); 3 — объёмные PNG и флаг Украины (1.0.10)
 
 module.exports = { REV, ICONS, easter, dateIn, clean, forTv, upcoming, iconList };
