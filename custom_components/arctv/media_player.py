@@ -347,9 +347,12 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
         s = self._pstate()
         was_off = s is None or s.state in OFF_STATES
         if was_off:
+            # 1.1.15: запуск приложения после включения — автоматизация HA «ArcTV: запуск на Спальне» (решено
+            # пользователем 24.12: «это делается автоматизацией»): пробует сразу и повторяет, пока ArcTV не на связи
             await self._power_call("turn_on")
+            return
         if self._tizen() and not self.tv.get("online"):
-            self.hass.async_create_background_task(self._start_app(was_off), "arctv_start_app")
+            self.hass.async_create_background_task(self._start_app(False), "arctv_start_app")
 
     async def _start_app(self, was_off: bool) -> None:
         if was_off:
