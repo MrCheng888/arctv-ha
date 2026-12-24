@@ -234,6 +234,20 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
             return f"{name}: не настроено питание (ArcTV → Настроить)"
         await _svc(hass, "media_player", "turn_on" if on else "turn_off", pw)
         return f"{name}: включаю телевизор" if on else f"{name}: выключаю телевизор"
+    if kind == "lampa":
+        # 1.2.9: приложение Lampa (просьба пользователя 24.12) — у телевизоров, где интеграция Samsung видит его в
+        # источниках (Спальня, Tizen); выключен — включить (только питание, без ArcTV) и запустить
+        pw = (getattr(c, "power", None) or {}).get(tv_id)
+        st = hass.states.get(pw) if pw else None
+        src = next((x for x in ((st.attributes.get("source_list") or []) if st else []) if str(x).lower() == "lampa"), None)
+        if not pw or not src:
+            return f"{name}: на этом телевизоре Lampa не запустить"
+        if st.state in ("off", "unavailable", "unknown"):
+            await _svc(hass, "media_player", "turn_on", pw)
+            hass.async_create_background_task(_source_when_on(hass, pw, src), "arctv_voice_lampa")
+            return f"{name}: включаю телевизор, потом Lampa"
+        await _svc(hass, "media_player", "select_source", pw, source=src)
+        return f"{name}: Lampa"
     if kind == "start":
         # «Включи Наталкин кинозал» — запустить ArcTV (выключен — включить и запустить, как кнопка «Включить»)
         # и выйти в меню; уже запущено — в меню
@@ -326,6 +340,25 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
             s += f", архив, отставание {lag} мин"
         return s
     return "Не понял команду"
+
+
+async def _source_when_on(hass: HomeAssistant, pw: str, src: str) -> None:
+    """Ждём, пока Samsung увидит включённый телевизор (до 90 с), и запускаем приложение (до 3 попыток)."""
+    for _ in range(90):
+        await asyncio.sleep(1)
+        st = hass.states.get(pw)
+        if st and st.state not in ("off", "unavailable", "unknown"):
+            break
+    else:
+        return
+    await asyncio.sleep(4)   # домашний экран ещё загружается
+    for attempt in range(3):
+        try:
+            await _svc(hass, "media_player", "select_source", pw, source=src)
+            return
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("ArcTV: запуск %s, попытка %s: %s", src, attempt + 1, err)
+            await asyncio.sleep(4)
 
 
 async def _menu_when_online(hass: HomeAssistant, c: Any, tv_id: str) -> None:
@@ -461,6 +494,7 @@ class ArcTVRoomHandler(intent.IntentHandler):
 
 HANDLERS = [
     ("ArcTVPower", "power", "Включить или выключить сам телевизор (только питание, без приложения; state: on / off)", {"state": cv.string}),
+    ("ArcTVLampa", "lampa", "Запустить приложение Lampa на телевизоре (где оно есть); телевизор выключен — включить", None),
     ("ArcTVStart", "start", "Запустить «Наталкин кинозал» (приложение ArcTV) на телевизоре и выйти в его меню; телевизор выключен — включить", None),
     ("ArcTVChannel", "channel", "Включить телеканал на телевизоре ArcTV (Спальня, Кухня, Гостиная) по названию (name, например «Еда», «HGTV») или номеру (number). Для телевизора и телеканалов — эта команда, а не музыка и не радио",
      {"name": cv.string, "ck": cv.string, "number": vol.Any(cv.string, int)}),
@@ -592,6 +626,12 @@ intents:
           - "(выключи|выключай|выруби) <room> (телевизор|телек|тв)"
         slots:
           state: "off"
+  ArcTVLampa:
+    data:
+      - sentences:
+          - "[<please>] (запусти|запускай|открой|включи|включай|давай) [приложение] (лампу|лампа|lampa) <ontv>"
+          - "[<please>] (запусти|запускай|открой) [приложение] (лампу|лампа|lampa)"
+          - "[<please>] (включи|открой|давай) приложение (лампу|лампа|lampa)"
   ArcTVStart:
     data:
       - sentences:
