@@ -445,9 +445,11 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
         name = self.tv.get("name") or "ArcTV"
 
         def node(cid: str, title: str, children=None, *, play=False, expand=True, cls=MediaClass.DIRECTORY, thumb=None, child_cls=None):
+            # children_media_class = TRACK: HA показывает такие списки строками, а не сеткой (просьба пользователя 24.12);
+            # у самих строк классы свои (папка, канал, передача) — значки остаются
             return BrowseMedia(media_class=cls, media_content_id=cid, media_content_type=MediaType.CHANNEL if play else "",
                                title=title, can_play=play, can_expand=expand, children=children, thumbnail=thumb,
-                               children_media_class=child_cls)
+                               children_media_class=MediaClass.TRACK if children is not None else None)
 
         if mid.startswith(CHDIR) or mid.startswith(DAY):
             is_day = mid.startswith(DAY)
