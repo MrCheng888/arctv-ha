@@ -27,13 +27,61 @@ from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
-ROOMS = {   # имя телевизора на сервере → как его называют в фразах
-    "Спальня": ["спальня", "спальне", "спальню", "спальной"],
-    "Кухня": ["кухня", "кухне", "кухню", "кухни"],
-    "Гостиная": ["гостиная", "гостиной", "гостиную", "зал", "зале"],
-}
+# 1.2.8: комнаты — из имён телевизоров на сервере (решено пользователем 24.12: новый телевизор — без правки фраз и
+# инструкции OpenAI). Формы слова — по окончанию + псевдонимы комнаты HA с тем же именем + известные слова ниже.
+EXTRA_WORDS = {"гостиная": ["зал", "зале"]}
 PENDING_S = 30
-ASK = "В какой комнате: Спальня, Кухня или Гостиная?"
+
+
+def _forms(name: str) -> list[str]:
+    """Падежи названия комнаты (грубо, по окончанию): спальня → спальне, спальню, спальни; гостиная → гостиной…"""
+    w = name.strip().lower()
+    out = {w}
+    if " " in w:   # «детская комната» — склоняем последнее слово
+        head, last = w.rsplit(" ", 1)
+        return sorted({w} | {f"{head} {f}" for f in _forms(last)})
+    if w.endswith(("ая", "яя")):
+        out |= {w[:-2] + "ой", w[:-2] + "ую", w[:-2] + "ей"}
+    elif w.endswith("ия"):
+        out |= {w[:-1] + "и", w[:-1] + "ю"}
+    elif w.endswith(("ня", "ля", "я")):
+        out |= {w[:-1] + "е", w[:-1] + "ю", w[:-1] + "и"}
+    elif w.endswith("а"):
+        out |= {w[:-1] + "е", w[:-1] + "у", w[:-1] + "ы", w[:-1] + "и"}
+    elif w.endswith(("ий", "ый", "ой")):
+        out |= {w[:-2] + "ом", w[:-2] + "ого"}
+    elif w and w[-1] not in "аеёиоуыэюяь":
+        out |= {w + "е", w + "а"}
+    elif w.endswith("ь"):
+        out |= {w[:-1] + "и", w[:-1] + "е"}
+    return sorted(out)
+
+
+def _rooms(hass: HomeAssistant) -> dict[str, list[str]]:
+    """{имя телевизора: [как называют]} — по телевизорам ArcTV на сервере."""
+    areas = ar.async_get(hass)
+    out: dict[str, list[str]] = {}
+    for _c, t in _tvs(hass):
+        name = str(t.get("name") or "").strip()
+        if not name:
+            continue
+        words = set(_forms(name)) | set(EXTRA_WORDS.get(name.lower(), []))
+        an = _area_name_of_tv(hass, t["id"]) or name
+        a = next((x for x in areas.async_list_areas() if x.name.lower() in (an.lower(), name.lower())), None)
+        if a:
+            words |= set(_forms(a.name))
+            for al in a.aliases or []:
+                words |= set(_forms(al))
+        out[name] = sorted(w for w in words if w and not re.search(r"[\[\]{}()<>|\"]", w))
+    return out
+
+
+def _ask(hass: HomeAssistant) -> str:
+    names = list(_rooms(hass))
+    if not names:
+        return "В какой комнате?"
+    lst = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " или " + names[-1]
+    return f"В какой комнате: {lst}?"
 
 _pending: dict[str, Any] = {}
 
@@ -56,7 +104,7 @@ def _tv_by_room(hass: HomeAssistant, room: str) -> tuple[Any, dict] | None:
         return None
     for c, t in _tvs(hass):
         name = str(t.get("name") or "")
-        words = [name.lower()] + ROOMS.get(name, [])
+        words = [name.lower()] + _rooms(hass).get(name, [])
         if room in words:
             return c, t
     # комната HA (область) с таким именем
@@ -348,8 +396,17 @@ class ArcTVHandler(intent.IntentHandler):
     def __init__(self, intent_type: str, kind: str, description: str, extra: dict | None = None) -> None:
         self.intent_type = intent_type
         self.kind = kind
-        self.description = description
+        self._desc = description
         self._extra = extra or {}
+
+    @property
+    def description(self) -> str:
+        names = ", ".join(_rooms(self._hass)) if getattr(self, "_hass", None) else ""
+        return self._desc + (f". room — одна из комнат с телевизором ArcTV: {names}" if names else "")
+
+    @description.setter
+    def description(self, v: str) -> None:
+        self._desc = v
 
     @property
     def slot_schema(self) -> dict:
@@ -371,7 +428,7 @@ async def run(hass: HomeAssistant, intent_obj: intent.Intent, kind: str, room: s
         else:
             _pending.clear()
             _pending.update({"kind": kind, "slots": slots, "at": time.monotonic()})
-            resp.async_set_speech(ASK if not room else f"Не нашёл телевизор «{room}». {ASK}")
+            resp.async_set_speech(_ask(hass) if not room else f"Не нашёл телевизор «{room}». {_ask(hass)}")
             return resp
     _pending.clear()
     c, tv = found
@@ -431,7 +488,9 @@ def async_setup_intents(hass: HomeAssistant) -> None:
         return
     _registered = True
     for it, kind, desc, extra in HANDLERS:
-        intent.async_register(hass, ArcTVHandler(it, kind, desc, extra))
+        h = ArcTVHandler(it, kind, desc, extra)
+        h._hass = hass
+        intent.async_register(hass, h)
     intent.async_register(hass, ArcTVRoomHandler())
 
 
@@ -453,7 +512,7 @@ def _yaml_str(s: str) -> str:
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def build_sentences(channels: dict[str, str]) -> str:
+def build_sentences(channels: dict[str, str], rooms_map: dict[str, list[str]]) -> str:
     """channels: {ключ канала: название}. Шаблон фраз — константа ниже, список каналов — с телевизоров."""
     lines = []
     seen: set[str] = set()
@@ -466,7 +525,8 @@ def build_sentences(channels: dict[str, str]) -> str:
             lines.append(f"        - in: {_yaml_str(v)}\n          out: {_yaml_str(ck)}")
     ch_values = "\n".join(lines) if lines else '        - in: "нет каналов"\n          out: ""'
     rooms = "\n".join(
-        f"        - in: \"({'|'.join(words + [n.lower()])})\"\n          out: {_yaml_str(n)}" for n, words in ROOMS.items())
+        f"        - in: \"({'|'.join(sorted(set(words + [n.lower()])))})\"\n          out: {_yaml_str(n)}" for n, words in rooms_map.items()) \
+        or '        - in: "нет комнаты"\n          out: ""'
     return _room_anywhere(SENTENCES).replace("@ROOMS@", rooms).replace("@CHANNELS@", ch_values)
 
 
@@ -703,7 +763,7 @@ class SentencesWriter:
                             channels.setdefault(ch[3], ch[1])
             if not channels:
                 return
-            text = build_sentences(channels)
+            text = build_sentences(channels, _rooms(self.hass))
             if text == self._last:
                 return
             path = self.hass.config.path("custom_sentences", "ru", "arctv.yaml")
