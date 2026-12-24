@@ -55,6 +55,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry, async_
     add_tvs_when_new(entry, c, async_add_entities, lambda tv: [ArcTVPlayer(c, tv)])
 
 
+def _pad_square(data: bytes, size: int = 256, fill: float = 0.72) -> bytes:
+    """Логотип — по центру прозрачного квадрата size×size, вписан в fill стороны (без обрезки)."""
+    import io
+    from PIL import Image
+    im = Image.open(io.BytesIO(data)).convert("RGBA")
+    box = int(size * fill)
+    im.thumbnail((box, box), Image.LANCZOS) if max(im.size) > box else None
+    if max(im.size) < box:   # маленький — увеличить до рамки
+        k = box / max(im.size)
+        im = im.resize((max(1, int(im.width * k)), max(1, int(im.height * k))), Image.LANCZOS)
+    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    out.paste(im, ((size - im.width) // 2, (size - im.height) // 2), im)
+    buf = io.BytesIO()
+    out.save(buf, "PNG")
+    return buf.getvalue()
+
+
 def _ts(sec: float) -> datetime:
     return datetime.fromtimestamp(sec, tz=timezone.utc)
 
@@ -157,7 +174,7 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
         if self._fav():
             f |= F.SELECT_SOURCE
         if self._watching():
-            f |= F.PAUSE | F.PLAY | F.STOP
+            f |= F.PAUSE | F.PLAY   # без «Стоп» (1.1.12): в меню — кнопка «В меню»; меньше иконок в строке медиаплеера
             if t.get("arch"):
                 f |= F.PREVIOUS_TRACK | F.NEXT_TRACK
                 if t.get("ps") and t.get("pe"):
@@ -276,6 +293,35 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
         if t.get("dg"):
             out["arctv_diag"] = t["dg"]   # 1.1.3: диагностика места показа в архиве (временно)
         return out
+
+    # ----- логотипы (1.1.12): широкие логотипы провайдера HA вписывал в квадрат и обрезал (замечание пользователя
+    # 24.12) — отдаём через себя: уменьшенный логотип по центру прозрачного квадрата -----
+
+    _logo_cache: dict = {}
+
+    async def _logo(self, url: str) -> tuple[bytes | None, str | None]:
+        if not url:
+            return None, None
+        hit = ArcTVPlayer._logo_cache.get(url)
+        if hit:
+            return hit, "image/png"
+        data, ctype = await self._async_fetch_image(url)
+        if not data:
+            return None, None
+        try:
+            png = await self.hass.async_add_executor_job(_pad_square, data)
+        except Exception:  # noqa: BLE001 — не картинка / Pillow не смог — как есть
+            return data, ctype
+        if len(ArcTVPlayer._logo_cache) > 300:
+            ArcTVPlayer._logo_cache.clear()
+        ArcTVPlayer._logo_cache[url] = png
+        return png, "image/png"
+
+    async def async_get_media_image(self) -> tuple[bytes | None, str | None]:
+        return await self._logo(self.media_image_url or "")
+
+    async def async_get_browse_image(self, media_content_type: str, media_content_id: str, media_image_id: str | None = None) -> tuple[bytes | None, str | None]:
+        return await self._logo(unquote(media_image_id or ""))
 
     # ----- управление -----
 
@@ -445,7 +491,8 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
             gq = quote(g["name"], safe="")
             kids = [
                 node(f"{CHDIR}{gq}/{quote(c[3], safe='')}", f"{c[0]} {c[1]}", play=False, expand=True,
-                     cls=MediaClass.CHANNEL, thumb=c[2] or None)
+                     cls=MediaClass.CHANNEL,
+                     thumb=self.get_browse_image_url(MediaType.CHANNEL, "logo", quote(c[2], safe="")) if c[2] else None)
                 for c in g["ch"]
             ]
             return node(mid, g["name"], kids, child_cls=MediaClass.CHANNEL)
