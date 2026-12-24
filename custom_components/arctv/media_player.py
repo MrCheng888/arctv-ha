@@ -166,22 +166,40 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
         # прерывает прежнюю.
         self._vol_gen = getattr(self, "_vol_gen", 0) + 1
         gen = self._vol_gen
-        self.hass.async_create_background_task(self._vol_steps(gen, round(float(volume) * 100), round(float(start) * 100)), "arctv_volume")
+        # 1.1.20: новая установка во время прежней — считаем от того, куда прежняя уже нажала (телевизор отрабатывает
+        # нажатия с опозданием, и Samsung сообщает старый уровень), а не от сообщённого (замечание пользователя 24.12)
+        est = getattr(self, "_vol_est", None)
+        cur = est if est is not None and time.monotonic() - getattr(self, "_vol_est_at", 0) < 15 else round(float(start) * 100)
+        self.hass.async_create_background_task(self._vol_steps(gen, round(float(volume) * 100), cur), "arctv_volume")
 
     def _vol_now(self) -> int | None:
         s = self._pstate()
         v = s.attributes.get("volume_level") if s else None
         return round(float(v) * 100) if v is not None else None
 
+    async def _vol_settled(self, gen: int) -> int | None:
+        """Уровень, когда телевизор отработал нажатия: сообщённый уровень не меняется 1,5 с (не дольше 6 с)."""
+        import time
+        last, since, t0 = self._vol_now(), time.monotonic(), time.monotonic()
+        while gen == self._vol_gen and time.monotonic() - t0 < 6:
+            await asyncio.sleep(0.5)
+            now = self._vol_now()
+            if now != last:
+                last, since = now, time.monotonic()
+            elif time.monotonic() - since >= 1.5:
+                break
+        return last
+
     async def _vol_steps(self, gen: int, target: int, cur: int) -> None:
         import time
-        t0, pressed, stuck = time.monotonic(), 0, 0
-        while gen == self._vol_gen and time.monotonic() - t0 < 40 and pressed < 80:
+        t0, pressed, rounds = time.monotonic(), 0, 0
+        while gen == self._vol_gen and time.monotonic() - t0 < 40 and pressed < 80 and rounds < 4:
             diff = target - cur
             if diff == 0:
                 break
+            rounds += 1
             svc = "volume_up" if diff > 0 else "volume_down"
-            for _ in range(min(abs(diff), 30)):   # 1.1.19: одной серией (замер 24.12: с паузой 0,3 с ES8000 не теряет ни одного, 0,15 с — половину)
+            for _ in range(min(abs(diff), 30)):   # одной серией: с паузой 0,3 с ES8000 не теряет нажатий (замер 24.12)
                 if gen != self._vol_gen:
                     return
                 try:
@@ -189,18 +207,19 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
                 except Exception:  # noqa: BLE001
                     return
                 pressed += 1
+                cur += 1 if diff > 0 else -1
+                cur = max(0, min(100, cur))
+                self._vol_est, self._vol_est_at = cur, time.monotonic()
                 self._vol_at = time.monotonic()
                 await asyncio.sleep(0.3)
-            await asyncio.sleep(2.5)   # Samsung сообщает уровень с опозданием
-            now = self._vol_now()
-            if now is None:
+            now = await self._vol_settled(gen)   # что на самом деле — когда телевизор всё отработал
+            if gen != self._vol_gen or now is None:
                 return
-            stuck = stuck + 1 if now == cur else 0
-            if stuck >= 2:
-                break
             cur = now
+            self._vol_est, self._vol_est_at = cur, time.monotonic()
             self._vol_at = time.monotonic()
         if gen == self._vol_gen:
+            self._vol_est = None
             self._vol_at = time.monotonic() - 7   # ещё 3 с показываем заданный, потом — что сообщает Samsung
 
     async def async_volume_up(self) -> None:
