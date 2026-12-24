@@ -126,34 +126,47 @@ def track_activity(coordinator: ArcTVCoordinator) -> None:
             marks[t["id"]] = (key, time.monotonic())
 
 
-async def _wake_saver(coordinator: ArcTVCoordinator, dev: str, cmd: str) -> None:
+async def _wake_saver(coordinator: ArcTVCoordinator, dev: str, cmd: str) -> bool:
+    """True — команда уже выполнена кнопкой пульта (продолжить после долгой паузы), по сети слать не надо."""
     import asyncio
     import time
     if cmd not in SHOW_CMDS:
-        return
+        return False
     t = coordinator.tv(dev) or {}
-    if "orsay" not in str(t.get("ver") or "").lower() or tv_mode(t) not in ("menu",):
-        return
+    mode = tv_mode(t)
+    if "orsay" not in str(t.get("ver") or "").lower() or mode not in ("menu", "paused"):
+        return False
     mark = coordinator.__dict__.get("_screen_marks", {}).get(dev)
     if not mark or time.monotonic() - mark[1] < SAVER_IDLE_S:
-        return
+        return False
     pw = (getattr(coordinator, "power", None) or {}).get(dev) or ""
     remote = "remote." + pw.split(".", 1)[1] if pw.startswith("media_player.") else ""
     hass = coordinator.hass
     if not remote or hass.states.get(remote) is None:
-        return
+        return False
+    # меню — KEY_UP (проверено пользователем 24.12); долгая пауза — KEY_PLAY кнопкой пульта (предложение пользователя
+    # 24.12): снимает скринсейвер и продолжает показ; не продолжил (кнопку съел скринсейвер) — дошлём по сети
+    key = "KEY_PLAY" if mode == "paused" else "KEY_UP"
     try:
-        await hass.services.async_call("remote", "send_command", {"entity_id": remote, "command": "KEY_UP"}, blocking=True)
-        await asyncio.sleep(1)
+        await hass.services.async_call("remote", "send_command", {"entity_id": remote, "command": key}, blocking=True)
     except Exception:  # noqa: BLE001
-        pass
+        return False
+    if mode != "paused":
+        await asyncio.sleep(1)
+        return False
+    for _ in range(6):
+        await asyncio.sleep(0.5)
+        if not (coordinator.tv(dev) or {}).get("paused"):
+            return cmd in ("play", "toggle")   # уже играет — «продолжить» выполнено
+    return False
 
 
 async def send_command(coordinator: ArcTVCoordinator, dev: str, cmd: str, **args: Any) -> None:
     """Команда телевизору (1.1.1); ошибка — понятным текстом в HA."""
     from homeassistant.exceptions import HomeAssistantError
     from .coordinator import ArcTVError
-    await _wake_saver(coordinator, dev, cmd)
+    if await _wake_saver(coordinator, dev, cmd):
+        return
     try:
         await coordinator.api.command(dev, cmd, **args)
     except ArcTVError as err:
