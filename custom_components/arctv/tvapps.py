@@ -1,4 +1,4 @@
-"""ArcTV: приложения телевизора Tizen — ID, быстрый запуск, что открыто сейчас (1.2.23).
+"""ArcTV: приложения телевизора Tizen — ID, быстрый запуск, что открыто сейчас (1.2.24).
 
 Решено пользователем 25.12:
 - приложения открывать быстро — по ID (как Наталкин кинозал): сразу после включения, повторяя, пока не откроется;
@@ -8,6 +8,7 @@
   1.2.23: выбор «Прямой эфир» закрывает открытое приложение: DELETE http://<ТВ>:8001/api/v2/applications/<ID>,
   телевизор остаётся на эфире. KEY_TV при открытом приложении UE32M5500 не выполняет, а Exit в меню приложений
   может только вернуть назад (проверено и решено 25.12).
+  1.2.24: после закрытия внизу остаётся меню Smart Hub — через OK_DELAY с нажимаем OK (KEY_ENTER), как с пульта.
 
 ID берём у интеграции Samsung (у её объекта `_app_list` {название: ID}, есть, пока ТВ включён) и запоминаем.
 Что открыто — REST Tizen: GET http://<ТВ>:8001/api/v2/applications/<ID> → {"visible": true, …}.
@@ -28,6 +29,7 @@ _LOGGER = logging.getLogger(__name__)
 OFF = ("off", "standby", "unavailable", "unknown")
 LIVE = "Прямой эфир"
 OTHER = "Другое"
+OK_DELAY = 11   # с: меню Smart Hub раньше OK не принимает (через ~5 с после закрытия — нет, через ~13 с — да, 25.12)
 KEY = DOMAIN + "_app_ids"   # hass.data: {объект питания: {название: ID}}
 
 
@@ -129,6 +131,34 @@ async def close_app(hass: HomeAssistant, host: str, app_id: str) -> bool:
         return False
 
 
+def remote_of(hass: HomeAssistant, pw: str) -> str | None:
+    """Пульт (remote.*) того же телевизора у интеграции Samsung."""
+    reg = er.async_get(hass)
+    e = reg.async_get(pw)
+    if not e or not e.device_id:
+        return None
+    return next((x.entity_id for x in er.async_entries_for_device(reg, e.device_id)
+                 if x.domain == "remote" and x.platform == e.platform), None)
+
+
+async def _press_ok(hass: HomeAssistant, pw: str, host: str, ids: list[str]) -> None:
+    """Убрать меню Smart Hub после закрытия приложения. Один раз и только если приложений на экране нет."""
+    rem = remote_of(hass, pw)
+    if not rem:
+        return
+    await asyncio.sleep(OK_DELAY)
+    st = hass.states.get(pw)
+    if not st or st.state in OFF:
+        return
+    hit, ok = await _seen(hass, host, ids)
+    if hit or not ok:
+        return   # уже открыли что-то пультом или телевизор не отвечает
+    try:
+        await hass.services.async_call("remote", "send_command", {"entity_id": rem, "command": ["KEY_ENTER"]}, blocking=True)
+    except Exception as e:  # noqa: BLE001
+        _LOGGER.info("ArcTV: %s — OK после закрытия приложения: %s", pw, e)
+
+
 async def live_fast(hass: HomeAssistant, pw: str, limit: float = 60) -> None:
     """Прямой эфир: закрыть приложение, которое на экране (до 3 попыток). Телевизор был выключен — дождаться
     включения и ещё 25 с следить: ArcTV после включения открывается сам."""
@@ -159,8 +189,11 @@ async def live_fast(hass: HomeAssistant, pw: str, limit: float = 60) -> None:
                 return
             closed += 1
             await close_app(hass, host, hit)
-        elif ok and (closed or watch <= 0):
-            return   # на экране ни одного приложения
+        elif ok and closed:
+            await _press_ok(hass, pw, host, ids)
+            return
+        elif ok and watch <= 0:
+            return   # приложений на экране и не было
         elif watch <= 0 and not closed:
             return   # телевизор не отвечает — закрывать нечего
         await asyncio.sleep(2)

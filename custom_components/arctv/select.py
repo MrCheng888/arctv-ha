@@ -1,4 +1,4 @@
-"""ArcTV: список «Аpps» — открыть приложение телевизора (1.2.23).
+"""ArcTV: список «Аpps» — открыть приложение телевизора (1.2.24).
 
 Решено пользователем 25.12: кнопка питания у медиаплеера только включает и выключает; под ней (имя «Аpps» с русской
 «А» — встаёт первым) — список приложений. Выбор открывает приложение, телевизор выключен — сначала включится.
@@ -24,7 +24,7 @@ from .entity import ArcTVTvEntity, add_tvs_when_new
 from .tvapps import LIVE, OTHER, current_app, live_fast
 
 ARCTV = "Наталкин кинозал"
-APPS = [ARCTV, "YouTube", "Lampa", "Plex", "OTT Player", "Smart IPTV"]   # порядок — как просил пользователь
+APPS = [ARCTV, "YouTube", "Lampa", "Plex", "OTT Player", "Smart IPTV", "XSMART"]   # порядок — как просил пользователь
 OPTIONS = [*APPS, LIVE, OTHER]
 OFF = ("off", "standby", "unavailable", "unknown")
 
