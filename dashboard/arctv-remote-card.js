@@ -1,6 +1,6 @@
-// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.1.0, 26.12.2026).
+// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.2.0, 26.12.2026).
 // Кнопки идут в remote.send_command интеграции Samsung. Описание и пример настройки — README.md рядом.
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const HOLD_MS = 1000;
 const KEYS = {
   source: 'KEY_SOURCE', ttx: 'KEY_TTX_MIX', prech: 'KEY_PRECH', volup: 'KEY_VOLUP', voldown: 'KEY_VOLDOWN', mute: 'KEY_MUTE',
@@ -13,6 +13,13 @@ const KEYS = {
 for (let i = 0; i < 10; i++) KEYS['n' + i] = 'KEY_' + i;
 const k = (key, icon, label, text, cls) => ({ key, icon, label, text, cls });
 const n = (d) => k('n' + d, null, 'Цифра ' + d, String(d), 'num');
+// Состояния поиска в Lampa (интеграция ArcTV 1.3.0, команда arctv/lampa_search)
+const FIND = {
+  turning_on: ['wait', 'Включаю телевизор…'], opening: ['wait', 'Открываю Lampa…'], opened: ['good', 'Открыто на телевизоре'],
+  busy: ['ask', 'Идёт фильм. Остановить и искать?'], tv_off: ['bad', 'Телевизор не включился'],
+  no_plugin: ['bad', 'Lampa не ответила. Проверьте плагин в её расширениях'], manual: ['bad', 'Откройте Lampa пультом и повторите'],
+  cancelled: ['bad', 'Поиск отменён'], error: ['bad', 'Не получилось открыть поиск'],
+};
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
 
 const CSS = `
@@ -44,6 +51,21 @@ ha-icon{--mdc-icon-size:22px;pointer-events:none}
 .top button{height:38px}
 .top ha-icon{--mdc-icon-size:18px}
 .top button.act{border-color:#6db3f2;box-shadow:inset 0 0 0 1px #6db3f2}
+.find{display:flex;flex-direction:column;gap:9px}
+.find>button{height:38px}
+.find>button ha-icon{--mdc-icon-size:18px}
+.box{display:flex;flex-direction:column;gap:9px;padding:11px;border-radius:12px;background:#101112;border:1px solid var(--ln)}
+.box[hidden],.find>button[hidden]{display:none}
+.ln{position:relative}
+.ln input{width:100%;height:42px;box-sizing:border-box;border-radius:8px;border:1px solid #8b9096;background:#fff;color:#111;font:inherit;font-size:16px;padding:0 44px 0 12px;margin:0;user-select:text;-webkit-user-select:text}
+.ln input:focus{outline:2px solid #6db3f2;outline-offset:0}
+.ln .x{position:absolute;right:0;top:0;width:42px;height:42px;background:none;border:0;box-shadow:none;color:#555}
+.ln .x ha-icon{--mdc-icon-size:20px}
+.go{background:#185FA5;font-size:15px;font-weight:500}
+.st{font-size:13px;line-height:1.35;color:var(--m)}
+.st:empty{display:none}
+.st.good{color:#8fd6a8}.st.bad{color:#ff9a94}.st.ask{color:#f2d06b}
+.yn button{height:38px}
 .num{font-size:22px;font-weight:500}
 .rock{display:flex;flex-direction:column;align-items:stretch;justify-content:space-between;height:112px;border-radius:9px;border:1px solid #0a0a0b;box-shadow:inset 0 1px 0 #5a5e63,0 1px 2px #000;background:linear-gradient(#3f4347,#2a2d30);overflow:hidden}
 .rock button{border:0;border-radius:0;height:44px;background:none;box-shadow:none}
@@ -79,7 +101,7 @@ class ArcTVRemoteCard extends HTMLElement {
   set hass(hass) { this._hass = hass; this._update(); }
   getCardSize() { return 14; }
   getGridOptions() { return { columns: 12, min_columns: 6 }; }
-  disconnectedCallback() { this._holdEnd(); }
+  disconnectedCallback() { this._holdEnd(); this._findStop(); }
 
   get _room() { return this._config.rooms[this._cur]; }
   _state(id) { return id && this._hass ? this._hass.states[id] : undefined; }
@@ -135,6 +157,7 @@ class ArcTVRemoteCard extends HTMLElement {
 
     this._top = this._row('c2 top', []);
     card.append(this._top);
+    card.append(this._buildFind());
     card.append(this._row('c3 g', [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n).concat([k('ttx', 'mdi:text-box-outline', 'Телетекст', 'TTX', 'two'), n(0), k('prech', 'mdi:swap-horizontal', 'Предыдущий канал', 'Пред.', 'two')])));
     const mid = document.createElement('div'); mid.className = 'mid';
     mid.append(this._btn(k('mute', 'mdi:volume-mute', 'Без звука', 'Без звука', 'two')), this._btn(k('list', 'mdi:format-list-bulleted', 'Список каналов', 'Список', 'two')));
@@ -153,6 +176,80 @@ class ArcTVRemoteCard extends HTMLElement {
     root.append(st, card);
     this._buildTop();
     this._update();
+  }
+
+  // ----- поиск в Lampa: у комнаты lampa: true -----
+  _buildFind() {
+    const d = this._find = document.createElement('div'); d.className = 'find';
+    this._findBtn = this._btn({ icon: 'mdi:magnify', text: 'Поиск в Lampa' }, () => { this._findOpen(true); this._inp.focus(); });
+    const box = this._box = document.createElement('div'); box.className = 'box';
+    const ln = document.createElement('div'); ln.className = 'ln';
+    const inp = this._inp = document.createElement('input');
+    inp.type = 'text'; inp.maxLength = 120; inp.placeholder = 'Название'; inp.enterKeyHint = 'done'; inp.autocomplete = 'off';
+    inp.setAttribute('aria-label', 'Что найти в Lampa');
+    ['keydown', 'keyup', 'keypress'].forEach((ev) => inp.addEventListener(ev, (e) => e.stopPropagation()));   // буквы — не горячие клавиши HA
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') inp.blur(); });   // «Готово» только убирает клавиатуру
+    inp.addEventListener('input', () => { this._findStop(); this._findSay('', ''); });   // печатают новое — не сворачиваем
+    const go = this._go = this._btn({ text: 'Найти', cls: 'go' }, () => this._findGo(false));
+    const x = this._btn({ icon: 'mdi:close', cls: 'x', label: 'Стереть или закрыть' }, () => {
+      if (inp.value) { inp.value = ''; this._findStop(); this._findSay('', ''); inp.focus(); } else { inp.blur(); this._findOpen(false); }
+    });
+    ln.append(inp, x);
+    this._st = document.createElement('div'); this._st.className = 'st'; this._st.setAttribute('aria-live', 'polite');
+    this._yn = this._row('c2 yn', [
+      { text: 'Да', cls: 'yes' }, { text: 'Нет', cls: 'no' }].map((x) => this._btn(x, () => (x.cls === 'yes' ? this._findGo(true) : this._findSay('', 'Фильм не трогаю')))));
+    box.append(ln, go, this._st, this._yn);
+    d.append(this._findBtn, box);
+    this._findOpen(false);
+    return d;
+  }
+
+  _findOpen(open) {
+    this._findStop();
+    this._box.hidden = !open; this._findBtn.hidden = open;
+    this._find.style.display = this._room.lampa ? '' : 'none';
+    if (!open) this._inp.value = '';
+    this._findSay('', '');
+  }
+
+  _findSync() { this._go.disabled = !this._inp.value.trim() || this._st.classList.contains('wait'); }   // двойное нажатие — один поиск
+
+  _findSay(cls, text) {
+    this._st.className = 'st ' + cls; this._st.textContent = text;
+    this._yn.style.display = cls === 'ask' ? '' : 'none';
+    this._findSync();
+  }
+
+  _findStop() {
+    clearTimeout(this._findW);
+    this._findN = (this._findN || 0) + 1;   // ответы прежнего запроса больше не показываем
+    if (this._findUnsub) { this._findUnsub(); this._findUnsub = null; }
+  }
+
+  async _findGo(force) {
+    const q = this._inp.value.trim();
+    if (!q || !this._hass) return;
+    this._findStop();
+    const n = this._findN;
+    this._inp.blur();
+    this._findSay('wait', 'Отправляю…');
+    this._findW = setTimeout(() => { if (n === this._findN) { this._findStop(); this._findSay('bad', 'Нет ответа от Home Assistant'); } }, 135000);
+    try {
+      // resubscribe: false — после обрыва связи HA не должен запускать поиск ещё раз
+      const off = await this._hass.connection.subscribeMessage((m) => {
+        if (n !== this._findN) return;
+        const f = FIND[m.status] || ['wait', m.status];
+        this._findSay(f[0], f[1]);
+        if (f[0] !== 'wait') { clearTimeout(this._findW); this._haptic(f[0] === 'good' ? 'success' : 'warning'); }
+        if (f[0] === 'good') this._findW = setTimeout(() => { if (n === this._findN) this._findOpen(false); }, 3000);   // дальше — обычный пульт
+      }, { type: 'arctv/lampa_search', media_player: this._room.media_player, query: q, force: !!force }, { resubscribe: false });
+      const end = () => { try { const p = off(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* связь уже закрыта */ } };
+      if (n === this._findN) this._findUnsub = end; else end();
+    } catch (e) {
+      if (n !== this._findN) return;
+      this._findStop();
+      this._findSay('bad', e && e.code === 'unknown_command' ? 'Нужна интеграция ArcTV 1.3.0' : 'Не получилось: ' + ((e && e.message) || 'ошибка'));
+    }
   }
 
   _buildTop() {
@@ -174,6 +271,7 @@ class ArcTVRemoteCard extends HTMLElement {
     this._cur = i;
     this._msg = null;
     try { localStorage.setItem('arctv-remote-room', this._room.name); } catch (e) { /* хранилище недоступно */ }
+    this._findOpen(false);
     this._buildTop();
     this._update();
   }
