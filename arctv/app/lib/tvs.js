@@ -75,6 +75,10 @@ function report(dev, b, ip) {
     ps: Math.max(0, Math.round(+b.ps || 0)), pe: Math.max(0, Math.round(+b.pe || 0)), arch: b.arch ? 1 : 0,
     off: Math.min(0, Math.round(+b.off || 0)), pos: Math.max(0, Math.round(+b.pos || 0)), th: str(b.th, 40)
   };
+  // 1.2.6: ошибка при сборке отчёта на ТВ — в журнал сервера (один раз на каждый новый текст)
+  const err = str(b.err, 150);
+  if (err && err !== x.err) { try { require('./cache').log('ТВ ' + dev + ': ошибка отчёта — ' + err); } catch (e) {} }
+  x.err = err;
   const changed = JSON.stringify(v) !== JSON.stringify(x.v);
   x.v = v; x.at = now; x.ip = str(ip, 60);
   if (changed) { save(); bump(); }

@@ -136,9 +136,9 @@ Orsay экран ArcTV не менялся дольше 2 мин, нажимае
 
 - **Журнал активности** — без шумных сущностей (`logbook: exclude: entity_globs`): `sensor.arctv_*_channel`,
   `sensor.arctv_*_program`, `sensor.arctv_*_mode`, `sensor.arctv_*_last_seen`, `sensor.arctv_server_playlist_updated`,
-  `sensor.arctv_server_program_guide_updated`, `sensor.arctv_server_last_sync_to_nas`, `notify.arctv_*`.
+  `sensor.arctv_server_program_guide_updated`, `sensor.arctv_server_last_sync_to_nas`, `notify.arctv_*`, `select.arctv_*_apps`.
   Вместо канала интеграция пишет запись «смотрят «5 Первый» — Новости», когда канал продержался больше минуты.
-- **История** — без «Последней связи» (`recorder: exclude: entity_globs: sensor.arctv_*_last_seen`).
+- **История** — без «Последней связи» и «Аpps» (`recorder: exclude: entity_globs: sensor.arctv_*_last_seen`, `select.arctv_*_apps`).
 
 ## Питание и список «Аpps» (интеграция 1.2.18)
 
@@ -149,6 +149,13 @@ Orsay экран ArcTV не менялся дольше 2 мин, нажимае
   (Наталкин кинозал — через автоматизацию «ArcTV контроль», ветка «Запуск ArcTV», событие `arctv_power_on`).
   Пока не выбирали — пусто; выбранное видно, пока телевизор не выключат. На Orsay списка нет.
 - Кнопка «АrcTV» убрана (её заменил первый пункт списка).
+- **1.2.21 (25.12):** приложения открываются по ID (`play_media`, `app`), как Наталкин кинозал: сразу после
+  включения и каждые ~2,5 с, пока не откроется (до 60 с). ID берутся у интеграции Samsung, пока ТВ включён,
+  и хранятся в `.storage/arctv_apps` (`ids`). Нет ID — старый путь через источники Samsung.
+  «Аpps» показывает, что открыто на экране, даже если переключили пультом: пока ТВ включён, раз в 15 с запрос
+  `http://<ТВ>:8001/api/v2/applications/<ID>` (`visible`); не из списка — пусто; только что выбранное держится
+  до 60 с, пока приложение открывается. В журнал и историю «Аpps» не пишется (`select.arctv_*_apps` в
+  `logbook` и `recorder` → `exclude: entity_globs`, решено пользователем).
 
 ## Голосовые команды (Assist, интеграция 1.2.0)
 
