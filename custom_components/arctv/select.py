@@ -22,7 +22,14 @@ OFF = ("off", "standby", "unavailable", "unknown")
 
 async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     c = entry.runtime_data
-    add_tvs_when_new(entry, c, async_add_entities, lambda tv: [ArcTVAppSelect(c, tv)])
+    from homeassistant.helpers import entity_registry as er
+    reg = er.async_get(hass)
+    orsay = {t["id"] for t in (c.data or {}).get("tvs", []) if "orsay" in str(t.get("ver") or "").lower()}
+    for e in list(er.async_entries_for_config_entry(reg, entry.entry_id)):
+        if e.domain == "select" and e.unique_id.endswith("_apps") and e.unique_id[:-5] in orsay:
+            reg.async_remove(e.entity_id)   # на Orsay приложения не запустить — списка нет совсем
+    add_tvs_when_new(entry, c, async_add_entities,
+                     lambda tv: [] if "orsay" in str(tv.get("ver") or "").lower() else [ArcTVAppSelect(c, tv)])
 
 
 class ArcTVAppSelect(ArcTVTvEntity, SelectEntity):
