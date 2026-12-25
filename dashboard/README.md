@@ -1,0 +1,97 @@
+# Пульт для панели Home Assistant
+
+`arctv-remote-card.js` — карточка-пульт для телевизоров Samsung с переключателем комнат (сделана 25.12.2026 по просьбе владельца). Оформление своё, под тему HA.
+
+- Кнопки — `remote.send_command` интеграции Samsung (`remote.*`). Верхний ряд — список «Аpps» (Спальня) или кнопки ArcTV «в эфир» / «в меню» (Кухня, Гостиная).
+- Питание: выключить — удерживать 1 с; включить — нажатие, только где `can_turn_on: true` (Спальня).
+- Выбранная комната запоминается в браузере каждого устройства. `room: Кухня` в настройке закрепляет комнату и убирает переключатель.
+- `keys` у комнаты — замена кодов кнопок (`home: KEY_CONTENTS`); имена — `KEYS` в начале файла.
+
+## Установка
+
+1. Файл — в `/config/www/arctv-remote-card.js`.
+2. Ресурс панелей: `/local/arctv-remote-card.js?v=<версия>`, тип «Модуль JavaScript». После замены файла поменять `?v=` — иначе телефон покажет старую.
+3. Карточка (отдельная панель «Пульт», `/pult-tv`):
+
+```json
+{
+ "type": "custom:arctv-remote-card",
+ "rooms": [
+  {
+   "name": "Спальня",
+   "remote": "remote.tv_home_bedroom",
+   "media_player": "media_player.tv_home_bedroom",
+   "can_turn_on": true,
+   "info": "select.arctv_spalnia_apps",
+   "top": [
+    {
+     "name": "Кинозал",
+     "icon": "mdi:movie-open",
+     "entity": "select.arctv_spalnia_apps",
+     "option": "Наталкин кинозал"
+    },
+    {
+     "name": "Эфир",
+     "icon": "mdi:antenna",
+     "entity": "select.arctv_spalnia_apps",
+     "option": "Прямой эфир"
+    },
+    {
+     "name": "YouTube",
+     "icon": "mdi:youtube",
+     "entity": "select.arctv_spalnia_apps",
+     "option": "YouTube"
+    },
+    {
+     "name": "Lampa",
+     "icon": "mdi:lightbulb-outline",
+     "entity": "select.arctv_spalnia_apps",
+     "option": "Lampa"
+    }
+   ]
+  },
+  {
+   "name": "Кухня",
+   "remote": "remote.tv_kukhnia",
+   "media_player": "media_player.tv_kukhnia",
+   "info": "sensor.arctv_kukhnia_channel",
+   "keys": {
+    "home": "KEY_CONTENTS"
+   },
+   "top": [
+    {
+     "name": "В эфир",
+     "icon": "mdi:antenna",
+     "entity": "button.arctv_kukhnia_to_live"
+    },
+    {
+     "name": "В меню",
+     "icon": "mdi:view-grid-outline",
+     "entity": "button.arctv_kukhnia_to_menu"
+    }
+   ]
+  },
+  {
+   "name": "Гостиная",
+   "remote": "remote.tv_livingroom_2",
+   "media_player": "media_player.tv_livingroom_2",
+   "info": "sensor.arctv_gostinaia_channel",
+   "keys": {
+    "home": "KEY_CONTENTS"
+   },
+   "top": [
+    {
+     "name": "В эфир",
+     "icon": "mdi:antenna",
+     "entity": "button.arctv_gostinaia_to_live"
+    },
+    {
+     "name": "В меню",
+     "icon": "mdi:view-grid-outline",
+     "entity": "button.arctv_gostinaia_to_menu"
+    }
+   ]
+  }
+ ]
+}
+```
