@@ -253,3 +253,25 @@ Orsay экран ArcTV не менялся дольше 2 мин, нажимае
 - Пакет `includes/packages/arctv.yaml`: `rest_command.arctv_doorbell`, адрес с ключом — секрет `arctv_doorbell_url`
   в `secrets.yaml` (только там). Автоматизация «Домофон Entrance» шлёт `ring` / `end` — их не заменять.
 - Окно звонка показывается на телевизорах с флажком «Домофон» на странице сервера.
+
+## Исходники приложения, сборка и подпись (25.12.2026)
+
+**Где лежат исходники приложения.** В репозитории `MrCheng888/arctv-ha` их **нет**: там только интеграция (`custom_components/arctv`), сервер-дополнение (`arctv/`, тот же код, что на NAS) и инструкции (`manuals/`). Исходники Tizen и Orsay есть:
+- в архивах, которые получает владелец: последний — `ArcTV_1.2.7.zip` (для ТВ) и `ArcTV_1.2.7_переход.zip` (то же плюс `ПЕРЕХОД.md`, `HANDOVER.md`). Версии 1.2.8 нет, последняя — **1.2.7** (25.12);
+- в рабочей папке чата Claude (пропадает вместе с чатом, надёжным местом не считать);
+- у владельца на компьютерах — папка проекта Tizen: десктоп `X:\Tizen\Sourses\ArcTv\ArcTV`, ноутбук `C:\Users\danil\tizen-workspace\ArcTV` (версия — какая ставилась последней).
+
+**Состав архива:**
+- `ArcTV/` — приложение Tizen (ES5): `index.html`, `config.xml` (версия, id `ArcTVPlay1.ArcTV`), `js/`, `css/`, `install.ps1` (сборка, подпись и установка), `config.example.js`. `js/config.js` — только адреса сервера в домашней сети, секретов нет.
+- `ArcTV-Orsay/` — слой Orsay (`js/orsay.js`, `css/orsay.css`, `config.xml`, `widget.info`) и **`build_orsay.py`**: берёт код из `../ArcTV`, добавляет слой Orsay и собирает `ArcTV_Orsay_<версия>.zip` (папка `build/` — результат, хранить не нужно).
+- `ArcTV-server/` — сервер (Docker на NAS), `ArcTV-HA/` — дополнение HA, `ArcTV-icon/` — значки и праздничные рисунки (`build.py`), `ArcTV-tests/` — проверки (node), `ArcTV.md` — памятка проекта.
+
+**Сборка.** Orsay: `python build_orsay.py` из папки `ArcTV-Orsay`. Tizen: `install.ps1` в папке проекта на компьютере владельца — сам находит Tizen Studio, собирает (`tizen build-web`), подписывает (`tizen package -t wgt -s White`), ставит на Спальню (`sdb`, `192.168.1.53`, Developer mode с IP десктопа). Подробно — `ArcTV.md`, раздел 3 «Установка».
+
+**Подпись Tizen.** Профиль сертификатов Samsung **White** в Tizen Studio (Samsung Certificate Extension): сертификат автора `author.p12` и сертификат дистрибьютора `distributor.p12`. Файлы на компьютерах владельца:
+- десктоп: `X:\Tizen\Tizen_Sert\author.p12`, `X:\Tizen\Tizen_Sert\White\distributor.p12`; профили — `X:\Tizen\tizen-studio-data`;
+- ноутбук: `C:\Users\danil\OneDrive\Вложения\Tizen\New\author.p12`, `C:\Users\danil\SamsungCertificate\White\distributor.p12`; профили — `C:\tizen-studio-data`.
+
+Оба компьютера используют одни и те же файлы (одинаковый пароль, хранится у владельца). Без того же сертификата автора обновить приложение поверх нельзя — только удалить и поставить заново (теряются сохранённые на ТВ данные). Профиль Red не работает (`install failed[118]`). Срок White — посмотреть в Certificate Manager. В репозиторий и в `/config` сертификаты и пароли **не класть**: резервная копия — флешка или облако, пароль — менеджер паролей.
+
+**Предложение, как сохранить исходники (ждёт решения владельца):** добавить в приватный `MrCheng888/arctv-ha` папку `app/` с `ArcTV/`, `ArcTV-Orsay/` (без `build/` и zip), `ArcTV-icon/`, `ArcTV-tests/` и памяткой `ArcTV.md`; сервер не дублировать (он уже в `arctv/`). Каждую выпущенную версию — коммит с меткой `app-1.2.7` и т. д. Дополнению HA и интеграции это не мешает. Вариант — отдельный приватный репозиторий `MrCheng888/arctv-app`. Перед первым коммитом проверить, что в файлах нет ключей и паролей.
