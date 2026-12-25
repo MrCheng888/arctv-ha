@@ -267,9 +267,7 @@ Orsay экран ArcTV не менялся дольше 2 мин, нажимае
 
 **Сборка.** Orsay: `python build_orsay.py` из папки `ArcTV-Orsay`. Tizen: `install.ps1` в папке проекта на компьютере владельца — сам находит Tizen Studio, собирает (`tizen build-web`), подписывает (`tizen package -t wgt -s White`), ставит на Спальню (`sdb`, `192.168.1.53`, Developer mode с IP десктопа). Подробно — `ArcTV.md`, раздел 3 «Установка».
 
-**Подпись Tizen.** Профиль сертификатов Samsung **White** в Tizen Studio (Samsung Certificate Extension): сертификат автора `author.p12` и сертификат дистрибьютора `distributor.p12`. Файлы на компьютерах владельца:
-- десктоп: `X:\Tizen\Tizen_Sert\author.p12`, `X:\Tizen\Tizen_Sert\White\distributor.p12`; профили — `X:\Tizen\tizen-studio-data`;
-- ноутбук: `C:\Users\danil\OneDrive\Вложения\Tizen\New\author.p12`, `C:\Users\danil\SamsungCertificate\White\distributor.p12`; профили — `C:\tizen-studio-data`.
+**Подпись Tizen.** Профиль сертификатов Samsung **White** в Tizen Studio (Samsung Certificate Extension): сертификат автора `author.p12` и сертификат дистрибьютора `distributor.p12`. Файлы — на компьютерах владельца; где именно — в памятке `ArcTV.md` (в архиве), раздел 3. Сюда пути не писать: репозиторий публичный.
 
 Оба компьютера используют одни и те же файлы (одинаковый пароль, хранится у владельца). Без того же сертификата автора обновить приложение поверх нельзя — только удалить и поставить заново (теряются сохранённые на ТВ данные). Профиль Red не работает (`install failed[118]`). Срок White — посмотреть в Certificate Manager. В репозиторий и в `/config` сертификаты и пароли **не класть**: резервная копия — флешка или облако, пароль — менеджер паролей.
 
