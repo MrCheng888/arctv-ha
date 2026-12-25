@@ -17,7 +17,7 @@
 2. Номер — следующий после последнего выданного (после 1.2.8 — **1.2.9**). Меняется в двух местах: `ArcTV/config.xml` и `VERSION` в `ArcTV/js/server.js`.
 3. Проверки: `node app/ArcTV-tests/strict_test.js`, так же `epg_test.js`, `notify_test.js`, `ha_test.js`, `peer_test.js` (около минуты).
 4. Orsay: `python3 app/ArcTV-Orsay/build_orsay.py` → `ArcTV_Orsay_<версия>.zip`. Папка `build/` и zip в git не хранятся.
-5. Коммит и метка `app-<версия>`.
+5. Отдельный коммит с названием `app <версия>: что изменено` (1.2.8 — `e71edf6`). Метки не ставим.
 6. Владельцу — полный архив `ArcTV_<версия>.zip` (`ArcTV`, `ArcTV-Orsay` с собранным zip, `ArcTV-server/app` = `arctv/app`, `ArcTV-HA` = этот репозиторий без `app/`, `ArcTV-icon`, `ArcTV-tests`, `ArcTV.md`). Архив для перехода — только по просьбе.
 7. Подпись и установка Tizen — у владельца: `install.ps1`, профиль White.
 
