@@ -1,9 +1,10 @@
-"""ArcTV: приложения телевизора Tizen — ID, быстрый запуск, что открыто сейчас (1.2.21).
+"""ArcTV: приложения телевизора Tizen — ID, быстрый запуск, что открыто сейчас (1.2.22).
 
 Решено пользователем 25.12:
 - приложения открывать быстро — по ID (как Наталкин кинозал): сразу после включения, повторяя, пока не откроется;
 - «Аpps» показывает, что открыто на экране, даже если переключили пультом: опрос раз в 15 с, пока ТВ включён;
-  приложение не из списка — пусто.
+  1.2.22: приложение не из списка — «Другое», ни одного приложения на экране — «Прямой эфир» (сам телевизор про
+  эфир не сообщает, поэтому HDMI и браузер тоже выглядят как «Прямой эфир»).
 
 ID берём у интеграции Samsung (у её объекта `_app_list` {название: ID}, есть, пока ТВ включён) и запоминаем.
 Что открыто — REST Tizen: GET http://<ТВ>:8001/api/v2/applications/<ID> → {"visible": true, …}.
@@ -22,6 +23,8 @@ from .const import DOMAIN, TIZEN_APP_ID
 
 _LOGGER = logging.getLogger(__name__)
 OFF = ("off", "standby", "unavailable", "unknown")
+LIVE = "Прямой эфир"
+OTHER = "Другое"
 KEY = DOMAIN + "_app_ids"   # hass.data: {объект питания: {название: ID}}
 
 
@@ -66,27 +69,84 @@ async def visible(hass: HomeAssistant, host: str, app_id: str) -> bool | None:
     """Приложение на экране? None — телевизор не ответил."""
     try:
         async with async_get_clientsession(hass).get(f"http://{host}:8001/api/v2/applications/{app_id}", timeout=3) as r:
+            if r.status == 404:
+                return False   # такого приложения нет
             if r.status != 200:
-                return False
+                return None
             data = await r.json(content_type=None)
             return bool(data.get("visible"))
     except Exception:  # noqa: BLE001
         return None
 
 
+async def _seen(hass: HomeAssistant, host: str, ids: list[str]) -> tuple[str | None, bool]:
+    """(ID приложения на экране или None, все ли ответили). Не больше 4 запросов сразу."""
+    sem = asyncio.Semaphore(4)
+
+    async def one(aid: str) -> bool | None:
+        async with sem:
+            return await visible(hass, host, aid)
+    res = await asyncio.gather(*(one(a) for a in ids))
+    return next((a for a, v in zip(ids, res) if v), None), all(v is not None for v in res)
+
+
 async def current_app(hass: HomeAssistant, pw: str, names: list[str]) -> str | None:
-    """Какое из names сейчас на экране (по ID); не из списка / не узнать — None."""
+    """Что на экране: название из names, OTHER (другое приложение), LIVE (ни одного приложения).
+    None — не узнать: телевизор не ответил или список его приложений ещё неизвестен."""
     host = host_of(hass, pw)
     if not host:
         return None
     ids = app_ids(hass, pw)
+    mine: dict[str, str] = {}
     for name in names:
         aid = TIZEN_APP_ID if name == "Наталкин кинозал" else find_id(ids, name)
-        if not aid:
-            continue
-        if await visible(hass, host, aid):
-            return name
-    return None
+        if aid:
+            mine.setdefault(aid, name)
+    rest = [a for a in dict.fromkeys(ids.values()) if a not in mine]
+    for attempt in range(2):   # «ничего нет» перепроверяем: между двумя приложениями так бывает на секунду
+        if attempt:
+            await asyncio.sleep(2)
+        hit, ok1 = await _seen(hass, host, list(mine))
+        if hit:
+            return mine[hit]
+        hit, ok2 = await _seen(hass, host, rest)
+        if hit:
+            return OTHER
+        if not (ok1 and ok2 and ids):
+            return None
+    return LIVE
+
+
+async def live_fast(hass: HomeAssistant, pw: str, limit: float = 60) -> None:
+    """Прямой эфир: источник «TV» у Samsung. Телевизор ещё включается — подождать. Если после этого на экране
+    осталось приложение (ArcTV сам открывается после включения) — повторить, всего до 3 раз."""
+    t = 0.0
+    while t < limit:
+        st = hass.states.get(pw)
+        if st and st.state not in OFF:
+            break
+        await asyncio.sleep(1)
+        t += 1
+    else:
+        _LOGGER.info("ArcTV: %s — не включился за %s с, эфир не открыт", pw, int(limit))
+        return
+    if t:
+        await asyncio.sleep(3)
+    host, ids = host_of(hass, pw), app_ids(hass, pw)
+    for _ in range(3):
+        st = hass.states.get(pw)
+        if not st or st.state in OFF:
+            return   # успели выключить
+        try:
+            await hass.services.async_call("media_player", "select_source", {"entity_id": pw, "source": "TV"}, blocking=True)
+        except Exception as e:  # noqa: BLE001
+            _LOGGER.info("ArcTV: %s — источник TV: %s", pw, e)
+        await asyncio.sleep(4)
+        if not host:
+            return
+        hit, _ok = await _seen(hass, host, list(dict.fromkeys([TIZEN_APP_ID, *ids.values()])))
+        if not hit:
+            return
 
 
 async def launch_fast(hass: HomeAssistant, pw: str, app_id: str, name: str, limit: float = 60) -> None:
