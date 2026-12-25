@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="http://yourdomain/ArcTV" version="1.2.8" viewmodes="maximized">
+    <tizen:application id="ArcTVPlay1.ArcTV" package="ArcTVPlay1" required_version="2.3"/>
+    <icon src="icon_169.png"/>
+    <content src="index.html"/>
+    <name>Наталкин Кинозал</name>
+    <tizen:privilege name="http://tizen.org/privilege/internet"/>
+    <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+    <tizen:privilege name="http://developer.samsung.com/privilege/avplay"/>
+    <tizen:privilege name="http://developer.samsung.com/privilege/productinfo"/>
+    <access origin="*" subdomains="true"/>
+    <tizen:setting background-support="disable" context-menu="enable" encryption="disable" hwkey-event="enable" install-location="auto" screen-orientation="landscape"/>
+    <tizen:profile name="tv"/>
+</widget>

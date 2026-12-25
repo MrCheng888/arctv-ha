@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Наталкин Кинозал</title>
+<meta name="viewport" content="width=1920, user-scalable=no">
+<link rel="stylesheet" href="css/style.css">
+<script src="$WEBAPIS/webapis/webapis.js"></script>
+</head>
+<body>
+<object id="av-player" type="application/avplayer"></object>
+<video id="html5-video" style="display:none"></video>
+
+<div id="app">
+  <div id="topbar">
+    <div id="holi"></div>
+    <div id="title"></div>
+    <div id="pageinfo"></div>
+    <div id="clock"></div>
+  </div>
+  <div id="grid"></div>
+  <div id="empty">Нажмите красную кнопку на канале,<br>чтобы добавить его в Избранное</div>
+  <div id="hint"></div>
+  <div id="loadline"></div>
+</div>
+
+<div id="splash"><div id="spinner"></div><div id="splash-note"></div><div id="splash-bar"><div id="splash-fill"></div></div><div id="splash-text">Загрузка…</div></div>
+
+<div id="infobar">
+  <div id="ib-bar"><div id="ib-fill"></div></div>
+  <div id="ib-name"></div>
+  <div id="ib-sub"></div>
+  <div id="ib-t1" class="ib-time"></div><div id="ib-p1" class="ib-title"></div><div id="ib-n1" class="ib-left"></div>
+  <div id="ib-t2" class="ib-time"></div><div id="ib-p2" class="ib-title"></div><div id="ib-n2" class="ib-left"></div>
+  <div id="ib-clock"></div>
+  <div id="ib-logo"><img id="ib-img" alt=""></div>
+  <div id="ib-status"></div>
+</div>
+</div>
+
+<div id="chlist" class="ov">
+  <div class="ov-head"><div class="ov-ico"><i></i><i></i><i></i></div><div id="cl-title" class="ov-title"></div></div>
+  <div class="ov-body"><div id="cl-rows" class="ov-rows"></div><div class="ov-scroll"><div id="cl-thumb" class="ov-thumb"></div></div></div>
+</div>
+
+<div id="epgv" class="ov">
+  <div class="ov-head"><div class="ov-ico"><i></i><i></i><i></i></div><div id="ep-title" class="ov-title"></div></div>
+  <div id="ep-day" class="ov-head ov-head-r"></div>
+  <div class="ov-body"><div id="ep-rows" class="ov-rows"></div><div class="ov-scroll"><div id="ep-thumb" class="ov-thumb"></div></div></div>
+</div>
+
+<div id="svlist" class="ov">
+  <div class="ov-head"><div class="ov-ico"><i></i><i></i><i></i></div><div class="ov-title">Сохранения</div></div>
+  <div class="ov-head ov-head-r"><span class="rdot rdot-l"></span>удалить</div>
+  <div class="ov-body"><div id="sv-rows" class="ov-rows"></div><div class="ov-scroll"><div id="sv-thumb" class="ov-thumb"></div></div></div>
+</div>
+
+<div id="infov" class="ov">
+  <div class="ov-head"><div class="ov-ico"><i></i><i></i><i></i></div><div class="ov-title">Информация</div></div>
+  <div class="ov-body"><div id="if-body"></div></div>
+</div>
+
+<div id="toolsv" class="ov">
+  <div class="ov-head"><div class="ov-ico"><i></i><i></i><i></i></div><div class="ov-title">Настройки</div></div>
+  <div class="ov-head ov-head-r tl-help">▲ ▼ выбор &nbsp; ◀ ▶ изменить &nbsp; Return — закрыть</div>
+  <div class="ov-body"><div id="tl-rows" class="ov-rows"></div></div>
+</div>
+
+<div id="descbox"><div id="ds-name"></div><div id="ds-time"></div><div id="ds-title"></div><div id="ds-text"></div></div>
+
+<div id="numbox"><div id="nb-num"></div><div id="nb-name"></div></div>
+
+<div id="ask"><div id="ask-text"></div><div id="ask-hint">OK — да &nbsp;&nbsp; Return — нет</div></div>
+
+<div id="exitq">Нажмите Return ещё раз для выхода</div>
+
+<div id="favq"><div id="favq-text"></div><div id="favq-hint">Нажмите ещё раз<span class="rdot"></span></div></div>
+
+<div id="toast"><span id="toast-text"></span></div>
+
+<!-- Камеры (0.8.1, js/cams.js): камера на весь экран -->
+<div id="camv">
+  <img id="camv-img0" alt=""><img id="camv-img1" alt="">
+  <div id="camv-cap"><span id="camv-name"></span><span id="camv-st"></span></div>
+  <div id="camv-hint"></div>
+  <div id="camv-wait">Картинка с камеры…</div>
+</div>
+
+<!-- Домофон (0.7.9, js/door.js): окно звонка в дверь поверх всего -->
+<div id="door">
+  <div id="door-head"><svg id="door-bell" viewBox="0 0 24 24"><path fill="#fff" d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1z"/></svg><span id="door-title">Звонок в дверь</span><span id="door-time"></span><span id="door-dot"></span></div>
+  <div id="door-cam"><img id="door-img0" alt=""><img id="door-img1" alt=""><div id="door-wait">Картинка с камеры…</div></div>
+  <div id="door-foot"></div>
+</div>
+
+<!-- Уведомления (1.0.9, js/notify.js): строка внизу экрана поверх всего -->
+<div id="ntf"><div id="ntf-clip"><span id="ntf-text"></span></div></div>
+
+<div id="dbg"></div>
+
+<div id="pin">
+  <div id="pin-title">Введите PIN-код</div>
+  <div id="pin-dots"></div>
+  <div id="pin-msg"></div>
+</div>
+
+<script>
+// Любая ошибка при запуске видна на экране, а Exit/Return закрывают приложение
+window.onerror = function (msg, src, line) {
+  var t = document.getElementById('splash-text'), sp = document.getElementById('splash');
+  if (t && sp && sp.style.display !== 'none') {
+    t.innerHTML = 'Ошибка: ' + msg + (src ? '<br>' + String(src).replace(/^.*\//, '') + ':' + line : '');
+  }
+  return false;
+};
+document.addEventListener('keydown', function (e) {
+  if (window.Main && Main.started) { return; }
+  if (e.keyCode === 10182 || e.keyCode === 10009) {
+    try { tizen.application.getCurrentApplication().exit(); } catch (ex) {}
+  }
+}, false);
+</script>
+<script src="js/config.js"></script>
+<script src="js/pako_inflate.min.js"></script>
+<script src="js/util.js"></script>
+<script src="js/playlist.js"></script>
+<script src="js/epg.js"></script>
+<script src="js/player.js"></script>
+<script src="js/holidays.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/server.js"></script>
+<script src="js/door.js"></script>
+<script src="js/notify.js"></script>
+<script src="js/resume.js"></script>
+<script src="js/report.js"></script>
+<script src="js/remote.js"></script>
+<script src="js/cams.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

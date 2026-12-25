@@ -1,0 +1,4 @@
+/* ArcTV Orsay: экран телевизора 1280×720, интерфейс Tizen рассчитан на 1920×1080 — уменьшаем целиком (2/3) */
+html { zoom: 0.6666667; background: transparent !important; }
+#orsay-anchor { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; }
+.orsay-plugin { position: absolute; left: 0; top: 0; width: 0; height: 0; }

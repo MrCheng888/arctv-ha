@@ -1,2 +1,6 @@
 arctv/app/data/
 node_modules/
+app/ArcTV-Orsay/build/
+app/ArcTV-Orsay/*.zip
+app/ArcTV/.buildResult/
+*.p12

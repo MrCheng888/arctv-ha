@@ -42,7 +42,7 @@ device has version, playlist/guide update times, update error, channel count and
 - **Web page:** inside Home Assistant (Ingress, sidebar item **ArcTV**, no extra password) or
   directly on port 18090 with its own login.
 
-The TV app itself is not part of this repository.
+The source code of the TV app (Tizen and Orsay) is in the [`app`](app) folder.
 
 ## Installation
 
