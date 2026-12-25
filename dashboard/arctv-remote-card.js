@@ -1,13 +1,14 @@
-// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.0.0, 25.12.2026).
+// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.1.0, 26.12.2026).
 // Кнопки идут в remote.send_command интеграции Samsung. Описание и пример настройки — README.md рядом.
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const HOLD_MS = 1000;
 const KEYS = {
   source: 'KEY_SOURCE', ttx: 'KEY_TTX_MIX', prech: 'KEY_PRECH', volup: 'KEY_VOLUP', voldown: 'KEY_VOLDOWN', mute: 'KEY_MUTE',
   list: 'KEY_CH_LIST', chup: 'KEY_CHUP', chdown: 'KEY_CHDOWN', menu: 'KEY_MENU', home: 'KEY_HOME', guide: 'KEY_GUIDE',
   tools: 'KEY_TOOLS', info: 'KEY_INFO', up: 'KEY_UP', down: 'KEY_DOWN', left: 'KEY_LEFT', right: 'KEY_RIGHT', ok: 'KEY_ENTER',
   back: 'KEY_RETURN', exit: 'KEY_EXIT', red: 'KEY_RED', green: 'KEY_GREEN', yellow: 'KEY_YELLOW', blue: 'KEY_CYAN',
-  rew: 'KEY_REWIND', play: 'KEY_PLAY', pause: 'KEY_PAUSE', ff: 'KEY_FF',
+  rew: 'KEY_REWIND', play: 'KEY_PLAY', pause: 'KEY_PAUSE', ff: 'KEY_FF', stop: 'KEY_STOP',
+  size: 'KEY_PICTURE_SIZE', pmode: 'KEY_PMODE', sub: 'KEY_CAPTION',
 };
 for (let i = 0; i < 10; i++) KEYS['n' + i] = 'KEY_' + i;
 const k = (key, icon, label, text, cls) => ({ key, icon, label, text, cls });
@@ -16,38 +17,49 @@ const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
 
 const CSS = `
 :host{display:block}
-ha-card{max-width:320px;margin:0 auto;padding:16px 18px 22px;border-radius:26px;box-sizing:border-box;display:flex;flex-direction:column;gap:12px;user-select:none;-webkit-user-select:none}
-button{font:inherit;font-size:14px;margin:0;padding:0;min-width:0;height:42px;border-radius:10px;border:1px solid var(--divider-color);background:var(--secondary-background-color);color:var(--primary-text-color);display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;overflow:hidden;position:relative}
-button:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
-button:active{filter:brightness(.82);transform:scale(.97)}
-button[disabled]{opacity:.45;cursor:default}
-ha-icon{--mdc-icon-size:20px;pointer-events:none}
-.row{display:grid;gap:8px;align-items:center}
+ha-card{--t:#f2f2f2;--m:#a9adb2;--ln:#3b3e42;max-width:300px;margin:0 auto;padding:18px 18px 24px;border:1px solid #34373a;border-radius:30px 30px 38px 38px;background:linear-gradient(90deg,#0b0c0d,#1d1f21 9%,#17181a 50%,#1d1f21 91%,#0b0c0d);color:var(--t);box-sizing:border-box;display:flex;flex-direction:column;gap:9px;user-select:none;-webkit-user-select:none}
+button{font:inherit;font-size:13px;margin:0;padding:0;min-width:0;height:42px;border-radius:8px;border:1px solid #0a0a0b;box-shadow:inset 0 1px 0 #5a5e63,0 1px 2px #000;background:linear-gradient(#3f4347,#2a2d30);color:var(--t);display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;overflow:hidden;position:relative}
+button:focus-visible{outline:2px solid #6db3f2;outline-offset:2px}
+button:active{filter:brightness(1.35);transform:scale(.96)}
+button[disabled]{opacity:.4;cursor:default}
+ha-icon{--mdc-icon-size:22px;pointer-events:none}
+.two{flex-direction:column;gap:1px;font-size:11px;line-height:1.1}
+.two ha-icon{--mdc-icon-size:16px;color:var(--m)}
+.row{display:grid;gap:9px 11px;align-items:center}
 .c2{grid-template-columns:repeat(2,minmax(0,1fr))}.c3{grid-template-columns:repeat(3,minmax(0,1fr))}.c4{grid-template-columns:repeat(4,minmax(0,1fr))}
-.rooms{gap:6px;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
-.rooms button{font-size:13px}
+.rooms{margin-bottom:9px;gap:6px;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
+.rooms button{height:36px;gap:3px;background:transparent;border-color:var(--ln);box-shadow:none}
 .rooms button.sel{background:#185FA5;border-color:#185FA5;color:#fff;font-weight:500}
-.rooms ha-icon{--mdc-icon-size:16px}
-.head{grid-template-columns:52px minmax(0,1fr) 52px}
+.rooms ha-icon{--mdc-icon-size:15px}
+.head{grid-template-columns:52px minmax(0,1fr) 52px;gap:6px}
 .head button{height:46px}
-.name{color:var(--primary-text-color);text-align:center;line-height:1.3;min-width:0}
-.name b{display:block;font-size:20px;font-weight:500}
-.name span{display:block;font-size:12px;color:var(--secondary-text-color);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.name span.err{color:var(--error-color);white-space:normal}
-.power{color:var(--error-color)}
-.power.on::after{content:"";position:absolute;inset:0;background:var(--error-color);opacity:.35;transform:scaleX(0);transform-origin:left}
-.power.hold::after{transform:scaleX(1);transition:transform ${HOLD_MS}ms linear}
-.top{border-bottom:1px solid var(--divider-color);padding-bottom:12px}
-.top button.act{border-color:var(--primary-color);box-shadow:inset 0 0 0 1px var(--primary-color)}
-.num{font-size:19px;font-weight:500}
-.rock{display:flex;flex-direction:column;align-items:stretch;border-radius:12px;border:1px solid var(--divider-color);background:var(--secondary-background-color);overflow:hidden}
-.rock button{border:0;border-radius:0;height:44px}
-.rock span{text-align:center;font-size:12px;color:var(--secondary-text-color)}
-.mid{display:flex;flex-direction:column;gap:8px}
-.ar,.ok{height:48px}
-.ok{font-size:17px;font-weight:500;background:var(--card-background-color);border-color:var(--primary-text-color)}
-.clr{height:22px;border-radius:7px;border:0}
-.red{background:#E24B4A}.green{background:#639922}.yellow{background:#EF9F27}.blue{background:#378ADD}
+.name{text-align:center;line-height:1.3;min-width:0}
+.name b{display:block;font-size:19px;font-weight:500}
+.name span{display:block;font-size:12px;color:var(--m);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.name span.err{color:#ff9a94;white-space:normal}
+.head .power{width:48px;height:48px;border-radius:50%;background:linear-gradient(#ee4b40,#c22a21);box-shadow:inset 0 1px 0 #ff9a94,0 1px 2px #000;color:#fff}
+.power.on::after{content:"";position:absolute;inset:0;background:#fff;opacity:.45;transform:scaleY(0);transform-origin:bottom}
+.power.hold::after{transform:scaleY(1);transition:transform ${HOLD_MS}ms linear}
+.top{gap:9px;margin-top:7px}
+.top button{height:38px}
+.top ha-icon{--mdc-icon-size:18px}
+.top button.act{border-color:#6db3f2;box-shadow:inset 0 0 0 1px #6db3f2}
+.num{font-size:22px;font-weight:500}
+.rock{display:flex;flex-direction:column;align-items:stretch;justify-content:space-between;height:112px;border-radius:9px;border:1px solid #0a0a0b;box-shadow:inset 0 1px 0 #5a5e63,0 1px 2px #000;background:linear-gradient(#3f4347,#2a2d30);overflow:hidden}
+.rock button{border:0;border-radius:0;height:44px;background:none;box-shadow:none}
+.rock ha-icon{--mdc-icon-size:28px}
+.rock span{text-align:center;font-size:13px;font-weight:500}
+.mid{display:flex;flex-direction:column;justify-content:space-between;height:112px}
+.mid button{height:50px}
+.ar,.ok{height:46px}
+.ar ha-icon{--mdc-icon-size:32px}
+.ok{font-size:17px;font-weight:500;box-shadow:inset 0 0 0 1px #8b9096,0 1px 2px #000}
+.clr{height:24px;border-radius:6px;font-weight:500;color:#111;box-shadow:0 1px 2px #000}
+.red{background:#e5483c;}.green{background:#35a56b}.yellow{background:#f0cf2e}.blue{background:#5b9bea}
+.g{margin-top:17px}
+.nav,.sm{margin-top:10px}
+.foot{text-align:center;font-size:22px;font-weight:500;letter-spacing:.4px;color:var(--t);margin-top:17px}
+.sm button{height:36px;font-size:11px}
 @media (prefers-reduced-motion:reduce){button:active{transform:none}}
 `;
 
@@ -119,23 +131,25 @@ class ArcTVRemoteCard extends HTMLElement {
     this._name = document.createElement('b'); this._info = document.createElement('span');
     this._info.setAttribute('aria-live', 'polite');
     nm.append(this._name, this._info);
-    card.append(this._row('head', [pw, nm, k('source', 'mdi:import', 'Источник')]));
+    card.append(this._row('head', [pw, nm, k('source', 'mdi:import', null, 'Вход', 'two')]));
 
     this._top = this._row('c2 top', []);
     card.append(this._top);
-    card.append(this._row('c3', [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n).concat([k('ttx', null, 'Телетекст', 'TTX'), n(0), k('prech', null, 'Предыдущий канал', 'Пред.')])));
+    card.append(this._row('c3 g', [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n).concat([k('ttx', 'mdi:text-box-outline', 'Телетекст', 'TTX', 'two'), n(0), k('prech', 'mdi:swap-horizontal', 'Предыдущий канал', 'Пред.', 'two')])));
     const mid = document.createElement('div'); mid.className = 'mid';
-    mid.append(this._btn(k('mute', 'mdi:volume-mute', 'Без звука')), this._btn(k('list', 'mdi:format-list-bulleted', 'Список каналов')));
-    card.append(this._row('c3', [
+    mid.append(this._btn(k('mute', 'mdi:volume-mute', 'Без звука', 'Без звука', 'two')), this._btn(k('list', 'mdi:format-list-bulleted', 'Список каналов', 'Список', 'two')));
+    card.append(this._row('c3 g', [
       this._rock(k('volup', 'mdi:plus', 'Громче'), 'Звук', k('voldown', 'mdi:minus', 'Тише')), mid,
       this._rock(k('chup', 'mdi:chevron-up', 'Следующий канал'), 'Канал', k('chdown', 'mdi:chevron-down', 'Канал вниз'))]));
-    card.append(this._row('c3', [k('menu', null, 'Меню телевизора', 'Меню'), k('home', 'mdi:home', 'Главный экран'), k('guide', null, 'Программа передач', 'Гид')]));
-    card.append(this._row('c3', [
-      k('tools', 'mdi:wrench', 'Инструменты'), k('up', 'mdi:chevron-up', 'Вверх', null, 'ar'), k('info', 'mdi:information-outline', 'Информация'),
-      k('left', 'mdi:chevron-left', 'Влево', null, 'ar'), k('ok', null, null, 'ОК', 'ok'), k('right', 'mdi:chevron-right', 'Вправо', null, 'ar'),
-      k('back', null, null, 'Назад'), k('down', 'mdi:chevron-down', 'Вниз', null, 'ar'), k('exit', null, null, 'Выход')]));
-    card.append(this._row('c4', [['red', 'Красная'], ['green', 'Зелёная'], ['yellow', 'Жёлтая'], ['blue', 'Синяя']].map(([c, l]) => k(c, null, l, null, 'clr ' + c))));
-    card.append(this._row('c4', [k('rew', 'mdi:rewind', 'Перемотка назад'), k('play', 'mdi:play', 'Воспроизвести'), k('pause', 'mdi:pause', 'Пауза'), k('ff', 'mdi:fast-forward', 'Перемотка вперёд')]));
+    card.append(this._row('c3 g', [k('menu', 'mdi:cog-outline', 'Меню телевизора', 'Меню', 'two'), k('home', 'mdi:home-outline', 'Главный экран'), k('guide', null, 'Программа передач', 'Гид')]));
+    card.append(this._row('c3 nav', [
+      k('tools', 'mdi:wrench-outline', 'Инструменты', 'Инстр.', 'two'), k('up', 'mdi:menu-up', 'Вверх', null, 'ar'), k('info', 'mdi:information-outline', 'Информация', 'Инфо', 'two'),
+      k('left', 'mdi:menu-left', 'Влево', null, 'ar'), k('ok', null, null, 'ОК', 'ok'), k('right', 'mdi:menu-right', 'Вправо', null, 'ar'),
+      k('back', 'mdi:undo-variant', null, 'Назад', 'two'), k('down', 'mdi:menu-down', 'Вниз', null, 'ar'), k('exit', 'mdi:exit-to-app', null, 'Выход', 'two')]));
+    card.append(this._row('c4 g', [['red', 'Красная', 'A'], ['green', 'Зелёная', 'B'], ['yellow', 'Жёлтая', 'C'], ['blue', 'Синяя', 'D']].map(([c, l, t]) => k(c, null, l, t, 'clr ' + c))));
+    card.append(this._row('c4 sm', [k('size', null, 'Размер картинки', 'Размер'), k('pmode', null, 'Режим картинки', 'Режим'), k('sub', null, 'Субтитры', 'Субтитр.'), k('stop', 'mdi:stop', 'Стоп'),
+      k('rew', 'mdi:rewind', 'Перемотка назад'), k('play', 'mdi:play', 'Воспроизвести'), k('pause', 'mdi:pause', 'Пауза'), k('ff', 'mdi:fast-forward', 'Перемотка вперёд')]));
+    if (this._config.label) { const f = document.createElement('div'); f.className = 'foot'; f.textContent = this._config.label; card.append(f); }
     root.append(st, card);
     this._buildTop();
     this._update();
@@ -181,7 +195,9 @@ class ArcTVRemoteCard extends HTMLElement {
     }
     this._name.textContent = r.name;
     const inf = this._state(r.info);
-    const extra = on && inf && !DEAD.includes(inf.state) ? inf.state : '';
+    let extra = on && inf && !DEAD.includes(inf.state) ? inf.state : '';
+    const ch = this._state(r.channel);   // канал — только пока открыт Кинозал (channel_app)
+    if (extra && extra === r.channel_app && ch && !DEAD.includes(ch.state)) extra = ch.state;
     this._info.className = this._msg ? 'err' : '';
     this._info.textContent = this._msg || (on ? extra || 'телевизор включён' : 'телевизор выключен');
     this._power.classList.toggle('on', on);

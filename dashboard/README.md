@@ -1,10 +1,12 @@
 # Пульт для панели Home Assistant
 
-`arctv-remote-card.js` — карточка-пульт для телевизоров Samsung с переключателем комнат (сделана 25.12.2026 по просьбе владельца). Оформление своё, под тему HA.
+`arctv-remote-card.js` — карточка-пульт для телевизоров Samsung с переключателем комнат (сделана 25.12.2026 по просьбе владельца). Оформление своё: чёрный корпус в любой теме, порядок кнопок как на обычном пульте. Версия 1.1.0 (26.12.2026).
 
 - Кнопки — `remote.send_command` интеграции Samsung (`remote.*`). Верхний ряд — список «Аpps» (Спальня) или кнопки ArcTV «в эфир» / «в меню» (Кухня, Гостиная).
 - Питание: выключить — удерживать 1 с; включить — нажатие, только где `can_turn_on: true` (Спальня).
 - Выбранная комната запоминается в браузере каждого устройства. `room: Кухня` в настройке закрепляет комнату и убирает переключатель.
+- Под именем комнаты — `info`; если он равен `channel_app`, показывается канал из `channel` (Спальня: в Кинозале — канал, иначе — название приложения).
+- `label` — надпись внизу пульта; без неё строки нет.
 - `keys` у комнаты — замена кодов кнопок (`home: KEY_CONTENTS`); имена — `KEYS` в начале файла.
 
 ## Установка
@@ -25,30 +27,32 @@
    "info": "select.arctv_spalnia_apps",
    "top": [
     {
-     "name": "Кинозал",
-     "icon": "mdi:movie-open",
-     "entity": "select.arctv_spalnia_apps",
-     "option": "Наталкин кинозал"
-    },
-    {
      "name": "Эфир",
      "icon": "mdi:antenna",
      "entity": "select.arctv_spalnia_apps",
      "option": "Прямой эфир"
     },
     {
-     "name": "YouTube",
-     "icon": "mdi:youtube",
+     "name": "Кинозал",
+     "icon": "mdi:movie-open",
      "entity": "select.arctv_spalnia_apps",
-     "option": "YouTube"
+     "option": "Наталкин кинозал"
     },
     {
      "name": "Lampa",
      "icon": "mdi:lightbulb-outline",
      "entity": "select.arctv_spalnia_apps",
      "option": "Lampa"
+    },
+    {
+     "name": "YouTube",
+     "icon": "mdi:youtube",
+     "entity": "select.arctv_spalnia_apps",
+     "option": "YouTube"
     }
-   ]
+   ],
+   "channel": "sensor.arctv_spalnia_channel",
+   "channel_app": "Наталкин кинозал"
   },
   {
    "name": "Кухня",
@@ -92,6 +96,7 @@
     }
    ]
   }
- ]
+ ],
+ "label": "для Samsung TV"
 }
 ```
