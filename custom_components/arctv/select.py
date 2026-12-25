@@ -4,13 +4,17 @@
 «А» — встаёт первым) — список приложений. Выбор открывает приложение, телевизор выключен — сначала включится.
 Пока ничего не выбрано — пусто; выбранное показывается, пока телевизор не выключат. Только Tizen (Спальня).
 Кнопка «АrcTV» убрана — «Наталкин кинозал» первый пункт списка.
+1.2.21: пока телевизор включён, раз в 15 с спрашиваем у него, что на экране (REST Tizen) — переключили пультом,
+список это покажет; не из списка — пусто. Только что выбранное держим до 60 с, пока приложение открывается.
 """
 from __future__ import annotations
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+import time
+from datetime import timedelta
 
 from . import ArcTVConfigEntry
 from .entity import ArcTVTvEntity, add_tvs_when_new
@@ -41,6 +45,8 @@ class ArcTVAppSelect(ArcTVTvEntity, SelectEntity):
         super().__init__(coordinator, tv, "apps")
         self._sel: str | None = None
         self._watch: str | None = None
+        self._sel_at = 0.0
+        self._busy = False
 
     @property
     def _power(self) -> str | None:
@@ -57,6 +63,25 @@ class ArcTVAppSelect(ArcTVTvEntity, SelectEntity):
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         self._track()
+        self.async_on_remove(async_track_time_interval(self.hass, self._poll, timedelta(seconds=15)))
+
+    async def _poll(self, _now=None) -> None:
+        """Что открыто на экране — раз в 15 с, пока телевизор включён."""
+        pw = self._power
+        st = self.hass.states.get(pw) if pw else None
+        if self._busy or not st or st.state in OFF:
+            return
+        self._busy = True
+        try:
+            from .tvapps import current_app
+            now = await current_app(self.hass, pw, APPS)
+        finally:
+            self._busy = False
+        if now is None and self._sel and time.monotonic() - self._sel_at < 60:
+            return   # только что выбрали — приложение ещё открывается
+        if now != self._sel:
+            self._sel = now
+            self.async_write_ha_state()
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -86,6 +111,7 @@ class ArcTVAppSelect(ArcTVTvEntity, SelectEntity):
         if not tv:
             raise HomeAssistantError("ArcTV: телевизор не найден")
         self._sel = option
+        self._sel_at = time.monotonic()
         self.async_write_ha_state()
         if option == ARCTV:
             await start_arctv(self.hass, self.tv_id, _entity(self.hass, self.tv_id))

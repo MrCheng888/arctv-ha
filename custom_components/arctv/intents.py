@@ -273,11 +273,19 @@ async def launch_app(hass: HomeAssistant, c: Any, tv: dict, want: str) -> str:
     st = hass.states.get(pw) if pw else None
     if not pw or not st or "orsay" in str(tv.get("ver") or "").lower():
         return f"{name}: на этом телевизоре приложения не запустить"
+    from .tvapps import app_ids, find_id, launch_fast
     app = _match_app(_apps_of(hass, pw), want)
+    aid = find_id(app_ids(hass, pw), app or want)   # 1.2.21: по ID — быстро, как Наталкин кинозал
     if st.state in ("off", "unavailable", "unknown"):
         await _svc(hass, "media_player", "turn_on", pw)
-        hass.async_create_background_task(_source_when_on(hass, pw, app or want), "arctv_app")
+        if aid:
+            hass.async_create_background_task(launch_fast(hass, pw, aid, app or want), "arctv_app")
+        else:
+            hass.async_create_background_task(_source_when_on(hass, pw, app or want), "arctv_app")
         return f"{name}: включаю телевизор, потом {app or want}"
+    if aid:
+        await _svc(hass, "media_player", "play_media", pw, media_content_type="app", media_content_id=aid)
+        return f"{name}: {app or want}"
     src = _find_source(st, (app or want).lower())
     if not src:
         return f"{name}: нет приложения «{want}»"
@@ -1050,11 +1058,18 @@ class SentencesWriter:
             self._apps_saved = list(data.get("apps") or [])
             for pw, lst in (data.get("by_tv") or {}).items():
                 self.hass.data.setdefault(DOMAIN + "_apps", {}).setdefault(pw, lst)
+            for pw, ids in (data.get("ids") or {}).items():
+                self.hass.data.setdefault(DOMAIN + "_app_ids", {}).setdefault(pw, ids)
+        from .tvapps import app_ids
+        for c2, t2 in _tvs(self.hass):
+            pw = (getattr(c2, "power", None) or {}).get(t2["id"])
+            if pw:
+                app_ids(self.hass, pw)   # свежие ID у включённого телевизора
         new = sorted(set(apps) | set(self._apps_saved))
         by_tv = self.hass.data.get(DOMAIN + "_apps", {})
         if new != self._apps_saved:
             self._apps_saved = new
-        await self._store.async_save({"apps": self._apps_saved, "by_tv": by_tv})
+        await self._store.async_save({"apps": self._apps_saved, "by_tv": by_tv, "ids": self.hass.data.get(DOMAIN + "_app_ids", {})})
 
     async def refresh(self) -> None:
         if self._busy:
