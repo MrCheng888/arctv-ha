@@ -17,7 +17,13 @@ BUTTONS = {"ch_next": ("chnext", "mdi:skip-next-circle-outline"), "ch_prev": ("c
 
 async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     c = entry.runtime_data
-    add_tvs_when_new(entry, c, async_add_entities, lambda tv: [ArcTVButton(c, tv, k) for k in BUTTONS] + [ArcTVStartApp(c, tv)])
+    from homeassistant.helpers import entity_registry as er
+    from .const import DOMAIN
+    reg = er.async_get(hass)
+    for e in list(er.async_entries_for_config_entry(reg, entry.entry_id)):
+        if e.domain == "button" and e.unique_id.endswith("_start_app"):
+            reg.async_remove(e.entity_id)   # 1.2.18: кнопка «АrcTV» заменена списком «Аpps»
+    add_tvs_when_new(entry, c, async_add_entities, lambda tv: [ArcTVButton(c, tv, k) for k in BUTTONS])   # «АrcTV» — убрана в 1.2.18 (список «Аpps»)
 
 
 class ArcTVButton(ArcTVTvEntity, ButtonEntity):

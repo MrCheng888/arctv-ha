@@ -118,6 +118,7 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
+        self.hass.data.setdefault(DOMAIN + "_players", {})[self.tv_id] = self   # для «Аpps» и голоса (1.2.18)
         if self._power:
             @callback
             def _changed(_event: Event) -> None:
@@ -415,16 +416,16 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
         return "orsay" not in str(self.tv.get("ver") or "").lower()
 
     async def async_turn_on(self) -> None:
-        """Включить (1.1.4): выключен — включить (Samsung; Tizen — Wake on LAN через автоматизацию) и на Tizen
-        запустить ArcTV; уже включён, а ArcTV не запущено — только запустить (просьба пользователя 24.12).
-        Ожидание и запуск — в фоне: кнопка в HA не висит, пока телевизор просыпается."""
+        """Включить (1.2.18): только питание (решено пользователем 25.12 — кнопка питания у всех телевизоров только
+        включает и выключает; ArcTV и другие приложения — список «Аpps» под медиаплеером, голос)."""
+        await self._power_call("turn_on")
+
+    async def async_start_arctv(self) -> None:
+        """Запустить ArcTV: выключен — включить (Samsung; Tizen — Wake on LAN через автоматизацию) и запустить
+        (событие arctv_power_on → автоматизация «ArcTV контроль», ветка «Запуск ArcTV»); включён, а ArcTV не на
+        связи — запустить. Ожидание и запуск — в фоне."""
         s = self._pstate()
-        was_off = s is None or s.state in OFF_STATES
-        if was_off:
-            # 1.1.15: запуск приложения после включения — автоматизация HA «ArcTV: запуск на Спальне» (решено
-            # пользователем 24.12: «это делается автоматизацией»): пробует сразу и повторяет, пока ArcTV не на связи
-            # 1.1.16: событие для автоматизации запуска — только включение из ArcTV (не пультом и не из карточки
-            # Samsung; решено пользователем 24.12)
+        if s is None or s.state in OFF_STATES:
             self.hass.bus.async_fire("arctv_power_on", {"entity_id": self.entity_id, "tv": self.tv_id})
             await self._power_call("turn_on")
             return

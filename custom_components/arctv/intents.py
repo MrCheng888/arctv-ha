@@ -257,6 +257,34 @@ async def _resolve(c: Any, tv_id: str, name: str) -> str | None:
     return None
 
 
+async def start_arctv(hass: HomeAssistant, tv_id: str, mp: str | None) -> None:
+    """Запустить ArcTV (1.2.18: кнопка питания больше не запускает — метод проигрывателя)."""
+    p = hass.data.get(DOMAIN + "_players", {}).get(tv_id)
+    if p is not None:
+        await p.async_start_arctv()
+    elif mp:
+        await _svc(hass, "media_player", "turn_on", mp)
+
+
+async def launch_app(hass: HomeAssistant, c: Any, tv: dict, want: str) -> str:
+    """Открыть приложение телевизора (источник Samsung); выключен — включить и открыть. Возвращает текст ответа."""
+    tv_id, name = tv["id"], _say(tv)
+    pw = (getattr(c, "power", None) or {}).get(tv_id)
+    st = hass.states.get(pw) if pw else None
+    if not pw or not st or "orsay" in str(tv.get("ver") or "").lower():
+        return f"{name}: на этом телевизоре приложения не запустить"
+    app = _match_app(_apps_of(hass, pw), want)
+    if st.state in ("off", "unavailable", "unknown"):
+        await _svc(hass, "media_player", "turn_on", pw)
+        hass.async_create_background_task(_source_when_on(hass, pw, app or want), "arctv_app")
+        return f"{name}: включаю телевизор, потом {app or want}"
+    src = _find_source(st, (app or want).lower())
+    if not src:
+        return f"{name}: нет приложения «{want}»"
+    await _svc(hass, "media_player", "select_source", pw, source=src)
+    return f"{name}: {_app_key(src) if len(src) > 25 else src}"
+
+
 async def _svc(hass: HomeAssistant, domain: str, service: str, entity_id: str, **data: Any) -> None:
     await hass.services.async_call(domain, service, {"entity_id": entity_id, **data}, blocking=True)
 
@@ -295,21 +323,7 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
         # 1.2.9: Lampa; 1.2.17: любое приложение телевизора (источник Samsung). Выключен — включить (только питание,
         # без ArcTV) и запустить, когда Samsung получит список приложений
         want = "lampa" if kind == "lampa" else str(slots.get("app") or "")
-        pw = (getattr(c, "power", None) or {}).get(tv_id)
-        st = hass.states.get(pw) if pw else None
-        if not pw or not st or "orsay" in str(tv.get("ver") or "").lower():
-            return f"{name}: на этом телевизоре приложения голосом не запустить"
-        apps = _apps_of(hass, pw)
-        app = _match_app(apps, want)
-        if st.state in ("off", "unavailable", "unknown"):
-            await _svc(hass, "media_player", "turn_on", pw)
-            hass.async_create_background_task(_source_when_on(hass, pw, app or want), "arctv_voice_app")
-            return f"{name}: включаю телевизор, потом {app or want}"
-        src = _find_source(st, (app or want).lower())
-        if not src:
-            return f"{name}: нет приложения «{want}»"
-        await _svc(hass, "media_player", "select_source", pw, source=src)
-        return f"{name}: {_app_key(src) if len(src) > 25 else src}"
+        return await launch_app(hass, c, tv, want)
     if kind == "start":
         # «Включи Наталкин кинозал» — запустить ArcTV (выключен — включить и запустить, как кнопка «Включить»)
         # и выйти в меню; уже запущено — в меню
@@ -318,7 +332,7 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
             return f"{name}: Наталкин кинозал, меню"
         if "orsay" in str(tv.get("ver") or "").lower():
             return f"{name}: на этом телевизоре Наталкин кинозал запускается только пультом"
-        await _svc(hass, "media_player", "turn_on", mp)
+        await start_arctv(hass, tv_id, mp)
         hass.async_create_background_task(_menu_when_online(hass, c, tv_id), "arctv_voice_menu")
         return f"{name}: запускаю Наталкин кинозал"
     if kind == "volume":
@@ -349,7 +363,7 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
         # включается и приложение на нём не запустить — только сказать.
         if kind == "channel" and mp and "orsay" not in str(tv.get("ver") or "").lower():
             what = slots.get("name") or (slots.get("ck", "").split("|", 1)[-1] if slots.get("ck") else (f"канал {_number(slots.get('number'))}" if slots.get("number") is not None else ""))
-            await _svc(hass, "media_player", "turn_on", mp)
+            await start_arctv(hass, tv_id, mp)
             hass.async_create_background_task(_channel_when_online(hass, c, tv_id, dict(slots)), "arctv_voice_channel")
             return f"{name}: включаю телевизор" + (f", потом {what}" if what else "")
         return f"{name}: ArcTV не запущено"

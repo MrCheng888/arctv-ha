@@ -26,7 +26,7 @@ OBJ = {
     "version": "server_version", "nas_version": "nas_version", "playlist_updated": "playlist_updated",
     "epg_updated": "program_guide_updated", "channels": "channels", "nas_sync": "last_sync_to_nas",
     "update_problem": "update_error", "nas_online": "nas_online", "notify_all": "notification_to_all_tvs",
-    "start_app": "start_app", "ch_next": "next_channel", "ch_prev": "previous_channel", "to_live": "to_live", "to_menu": "to_menu",
+    "start_app": "start_app", "apps": "apps", "ch_next": "next_channel", "ch_prev": "previous_channel", "to_live": "to_live", "to_menu": "to_menu",
 }
 
 

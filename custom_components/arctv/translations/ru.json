@@ -111,6 +111,11 @@
       "start_app": {
         "name": "АrcTV"
       }
+    },
+    "select": {
+      "apps": {
+        "name": "Аpps"
+      }
     }
   },
   "services": {
