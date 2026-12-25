@@ -1,10 +1,13 @@
-"""ArcTV: приложения телевизора Tizen — ID, быстрый запуск, что открыто сейчас (1.2.22).
+"""ArcTV: приложения телевизора Tizen — ID, быстрый запуск, что открыто сейчас (1.2.23).
 
 Решено пользователем 25.12:
 - приложения открывать быстро — по ID (как Наталкин кинозал): сразу после включения, повторяя, пока не откроется;
-- «Аpps» показывает, что открыто на экране, даже если переключили пультом: опрос раз в 15 с, пока ТВ включён;
+- «Аpps» показывает, что открыто на экране, даже если переключили пультом: опрос раз в 10 с, пока ТВ включён;
   1.2.22: приложение не из списка — «Другое», ни одного приложения на экране — «Прямой эфир» (сам телевизор про
   эфир не сообщает, поэтому HDMI и браузер тоже выглядят как «Прямой эфир»).
+  1.2.23: выбор «Прямой эфир» закрывает открытое приложение: DELETE http://<ТВ>:8001/api/v2/applications/<ID>,
+  телевизор остаётся на эфире. KEY_TV при открытом приложении UE32M5500 не выполняет, а Exit в меню приложений
+  может только вернуть назад (проверено и решено 25.12).
 
 ID берём у интеграции Samsung (у её объекта `_app_list` {название: ID}, есть, пока ТВ включён) и запоминаем.
 Что открыто — REST Tizen: GET http://<ТВ>:8001/api/v2/applications/<ID> → {"visible": true, …}.
@@ -117,35 +120,52 @@ async def current_app(hass: HomeAssistant, pw: str, names: list[str]) -> str | N
     return LIVE
 
 
+async def close_app(hass: HomeAssistant, host: str, app_id: str) -> bool:
+    """Закрыть приложение на телевизоре. True — телевизор принял команду."""
+    try:
+        async with async_get_clientsession(hass).delete(f"http://{host}:8001/api/v2/applications/{app_id}", timeout=5) as r:
+            return r.status == 200
+    except Exception:  # noqa: BLE001
+        return False
+
+
 async def live_fast(hass: HomeAssistant, pw: str, limit: float = 60) -> None:
-    """Прямой эфир: источник «TV» у Samsung. Телевизор ещё включается — подождать. Если после этого на экране
-    осталось приложение (ArcTV сам открывается после включения) — повторить, всего до 3 раз."""
+    """Прямой эфир: закрыть приложение, которое на экране (до 3 попыток). Телевизор был выключен — дождаться
+    включения и ещё 25 с следить: ArcTV после включения открывается сам."""
     t = 0.0
-    while t < limit:
+    while True:
         st = hass.states.get(pw)
         if st and st.state not in OFF:
             break
+        if t >= limit:
+            _LOGGER.info("ArcTV: %s — не включился за %s с, эфир не открыт", pw, int(limit))
+            return
         await asyncio.sleep(1)
         t += 1
-    else:
-        _LOGGER.info("ArcTV: %s — не включился за %s с, эфир не открыт", pw, int(limit))
+    host = host_of(hass, pw)
+    if not host:
         return
-    if t:
-        await asyncio.sleep(3)
-    host, ids = host_of(hass, pw), app_ids(hass, pw)
-    for _ in range(3):
+    watch = 25.0 if t else 0.0
+    closed = 0
+    while True:
         st = hass.states.get(pw)
         if not st or st.state in OFF:
             return   # успели выключить
-        try:
-            await hass.services.async_call("media_player", "select_source", {"entity_id": pw, "source": "TV"}, blocking=True)
-        except Exception as e:  # noqa: BLE001
-            _LOGGER.info("ArcTV: %s — источник TV: %s", pw, e)
-        await asyncio.sleep(4)
-        if not host:
-            return
-        hit, _ok = await _seen(hass, host, list(dict.fromkeys([TIZEN_APP_ID, *ids.values()])))
-        if not hit:
+        ids = list(dict.fromkeys([TIZEN_APP_ID, *app_ids(hass, pw).values()]))
+        hit, ok = await _seen(hass, host, ids)
+        if hit:
+            if closed >= 3:
+                _LOGGER.warning("ArcTV: %s — приложение %s не закрылось, эфир не открыт", pw, hit)
+                return
+            closed += 1
+            await close_app(hass, host, hit)
+        elif ok and (closed or watch <= 0):
+            return   # на экране ни одного приложения
+        elif watch <= 0 and not closed:
+            return   # телевизор не отвечает — закрывать нечего
+        await asyncio.sleep(2)
+        watch -= 2
+        if watch < -30:
             return
 
 

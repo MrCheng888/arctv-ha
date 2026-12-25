@@ -1,13 +1,14 @@
-"""ArcTV: список «Аpps» — открыть приложение телевизора (1.2.22).
+"""ArcTV: список «Аpps» — открыть приложение телевизора (1.2.23).
 
 Решено пользователем 25.12: кнопка питания у медиаплеера только включает и выключает; под ней (имя «Аpps» с русской
 «А» — встаёт первым) — список приложений. Выбор открывает приложение, телевизор выключен — сначала включится.
 Пока ничего не выбрано — пусто; выбранное показывается, пока телевизор не выключат. Только Tizen (Спальня).
 Кнопка «АrcTV» убрана — «Наталкин кинозал» первый пункт списка.
-1.2.21: пока телевизор включён, раз в 15 с спрашиваем у него, что на экране (REST Tizen) — переключили пультом,
+1.2.21: пока телевизор включён, раз в 10 с спрашиваем у него, что на экране (REST Tizen) — переключили пультом,
 список это покажет. Только что выбранное держим до 60 с, пока приложение открывается.
 1.2.22 (решено пользователем 25.12): приложение не из списка — «Другое», приложений на экране нет — «Прямой эфир».
-«Прямой эфир» можно выбрать — телевизор переключится на ТВ; «Другое» только показывает.
+«Прямой эфир» можно выбрать — открытое приложение закроется (1.2.23); «Другое» только показывает.
+1.2.23: выбрали приложение и ушли пультом — список покажет это, не дожидаясь 60 с (см. _poll).
 """
 from __future__ import annotations
 
@@ -50,6 +51,8 @@ class ArcTVAppSelect(ArcTVTvEntity, SelectEntity):
         self._sel: str | None = None
         self._watch: str | None = None
         self._sel_at = 0.0
+        self._before: str | None = None   # что было на экране до выбора
+        self._live_task = None
         self._busy = False
 
     @property
@@ -67,10 +70,10 @@ class ArcTVAppSelect(ArcTVTvEntity, SelectEntity):
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         self._track()
-        self.async_on_remove(async_track_time_interval(self.hass, self._poll, timedelta(seconds=15)))
+        self.async_on_remove(async_track_time_interval(self.hass, self._poll, timedelta(seconds=10)))
 
     async def _poll(self, _now=None) -> None:
-        """Что открыто на экране — раз в 15 с, пока телевизор включён."""
+        """Что открыто на экране — раз в 10 с, пока телевизор включён."""
         pw = self._power
         st = self.hass.states.get(pw) if pw else None
         if self._busy or not st or st.state in OFF:
@@ -86,8 +89,11 @@ class ArcTVAppSelect(ArcTVTvEntity, SelectEntity):
         if now == self._sel:
             self._sel_at = 0.0   # выбранное открылось — дальше показываем, что есть
             return
-        if self._sel and self._sel_at and time.monotonic() - self._sel_at < 60:
-            return   # только что выбрали — приложение ещё открывается
+        passed = time.monotonic() - self._sel_at
+        if self._sel and self._sel_at and passed < 60:
+            # только что выбрали: на экране ещё прежнее, или прежнее закрылось, а новое не открылось
+            if self._before is None or now == self._before or (now == LIVE and passed < 20):
+                return
         self._sel = now
         self._sel_at = 0.0
         self.async_write_ha_state()
@@ -122,6 +128,9 @@ class ArcTVAppSelect(ArcTVTvEntity, SelectEntity):
         if option == OTHER:   # это не приложение, открывать нечего
             self.async_write_ha_state()
             raise HomeAssistantError("ArcTV: «Другое» только показывает, что открыто приложение не из списка")
+        if self._live_task and not self._live_task.done():
+            self._live_task.cancel()   # передумали: то, что откроют сейчас, закрывать не надо
+        self._before = self._sel
         self._sel = option
         self._sel_at = time.monotonic()
         self.async_write_ha_state()
@@ -135,7 +144,7 @@ class ArcTVAppSelect(ArcTVTvEntity, SelectEntity):
                 raise HomeAssistantError("ArcTV: не настроено питание (ArcTV → Настроить)")
             if st.state in OFF:
                 await self.hass.services.async_call("media_player", "turn_on", {"entity_id": pw}, blocking=True)
-            self.hass.async_create_background_task(live_fast(self.hass, pw), "arctv_live")
+            self._live_task = self.hass.async_create_background_task(live_fast(self.hass, pw), "arctv_live")
             return
         text = await launch_app(self.hass, self.coordinator, tv, option)
         if text.endswith("не запустить") or "нет приложения" in text:
