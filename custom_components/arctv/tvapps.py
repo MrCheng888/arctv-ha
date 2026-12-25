@@ -1,4 +1,4 @@
-"""ArcTV: приложения телевизора Tizen — ID, быстрый запуск, что открыто сейчас (1.2.24).
+"""ArcTV: приложения телевизора Tizen — ID, быстрый запуск, что открыто сейчас (1.2.26).
 
 Решено пользователем 25.12:
 - приложения открывать быстро — по ID (как Наталкин кинозал): сразу после включения, повторяя, пока не откроется;
@@ -9,6 +9,7 @@
   телевизор остаётся на эфире. KEY_TV при открытом приложении UE32M5500 не выполняет, а Exit в меню приложений
   может только вернуть назад (проверено и решено 25.12).
   1.2.24: после закрытия внизу остаётся меню Smart Hub — через OK_DELAY с нажимаем OK (KEY_ENTER), как с пульта.
+  1.2.26: эфирное ТВ — и голосом (intents.py); одна задача на телевизор: open_live / cancel_live.
 
 ID берём у интеграции Samsung (у её объекта `_app_list` {название: ID}, есть, пока ТВ включён) и запоминаем.
 Что открыто — REST Tizen: GET http://<ТВ>:8001/api/v2/applications/<ID> → {"visible": true, …}.
@@ -159,7 +160,28 @@ async def _press_ok(hass: HomeAssistant, pw: str, host: str, ids: list[str]) -> 
         _LOGGER.info("ArcTV: %s — OK после закрытия приложения: %s", pw, e)
 
 
-async def live_fast(hass: HomeAssistant, pw: str, limit: float = 60) -> None:
+def cancel_live(hass: HomeAssistant, pw: str | None = None) -> None:
+    """Передумали (просят приложение или канал) — эфир больше не открываем, новое не закрываем."""
+    tasks = hass.data.get(KEY + "_live", {})
+    for k in ([pw] if pw else list(tasks)):
+        t = tasks.pop(k, None)
+        if t and not t.done():
+            t.cancel()
+
+
+async def open_live(hass: HomeAssistant, pw: str) -> bool:
+    """Эфирное ТВ: выключен — включить, приложение на экране — закрыть (в фоне). True — телевизор был выключен."""
+    cancel_live(hass, pw)
+    st = hass.states.get(pw)
+    was_off = not st or st.state in OFF
+    if was_off:   # не ждём: автоматизация шлёт пакеты включения 12 с
+        await hass.services.async_call("media_player", "turn_on", {"entity_id": pw}, blocking=False)
+    hass.data.setdefault(KEY + "_live", {})[pw] = hass.async_create_background_task(
+        live_fast(hass, pw, was_off=was_off), "arctv_live")
+    return was_off
+
+
+async def live_fast(hass: HomeAssistant, pw: str, limit: float = 60, was_off: bool = False) -> None:
     """Прямой эфир: закрыть приложение, которое на экране (до 3 попыток). Телевизор был выключен — дождаться
     включения и ещё 25 с следить: ArcTV после включения открывается сам."""
     t = 0.0
@@ -175,7 +197,7 @@ async def live_fast(hass: HomeAssistant, pw: str, limit: float = 60) -> None:
     host = host_of(hass, pw)
     if not host:
         return
-    watch = 25.0 if t else 0.0
+    watch = 25.0 if t or was_off else 0.0
     closed = 0
     while True:
         st = hass.states.get(pw)

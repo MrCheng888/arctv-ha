@@ -259,6 +259,8 @@ async def _resolve(c: Any, tv_id: str, name: str) -> str | None:
 
 async def start_arctv(hass: HomeAssistant, tv_id: str, mp: str | None) -> None:
     """Запустить ArcTV (1.2.18: кнопка питания больше не запускает — метод проигрывателя)."""
+    from .tvapps import cancel_live
+    cancel_live(hass)
     p = hass.data.get(DOMAIN + "_players", {}).get(tv_id)
     if p is not None:
         await p.async_start_arctv()
@@ -273,7 +275,8 @@ async def launch_app(hass: HomeAssistant, c: Any, tv: dict, want: str) -> str:
     st = hass.states.get(pw) if pw else None
     if not pw or not st or "orsay" in str(tv.get("ver") or "").lower():
         return f"{name}: на этом телевизоре приложения не запустить"
-    from .tvapps import app_ids, find_id, launch_fast
+    from .tvapps import app_ids, cancel_live, find_id, launch_fast
+    cancel_live(hass, pw)
     app = _match_app(_apps_of(hass, pw), want)
     aid = find_id(app_ids(hass, pw), app or want)   # 1.2.21: по ID — быстро, как Наталкин кинозал
     if st.state in ("off", "unavailable", "unknown"):
@@ -306,7 +309,7 @@ def _clean_msg(m: Any) -> str:
 
 
 async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> str:
-    from .entity import send_command
+    from .entity import send_command, tv_mode
     if tv is None:   # сообщение на все телевизоры
         tv_id, name, mp = "", "Все телевизоры", None
     else:
@@ -343,6 +346,16 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
         await start_arctv(hass, tv_id, mp)
         hass.async_create_background_task(_menu_when_online(hass, c, tv_id), "arctv_voice_menu")
         return f"{name}: запускаю Наталкин кинозал"
+    if kind == "broadcast" or (kind == "live" and tv_mode(tv) not in ("live", "archive", "paused")):
+        # 1.2.26 (решено пользователем 25.12): «эфирное телевидение» — всегда эфирное ТВ; «прямой эфир» — эфир канала,
+        # который идёт в ArcTV, а если ArcTV не на экране или в меню — тоже эфирное ТВ. Orsay пока не умеем.
+        if "orsay" in str(tv.get("ver") or "").lower():
+            return f"{name}: на этом телевизоре эфирное телевидение включается только пультом"
+        pw = (getattr(c, "power", None) or {}).get(tv_id)
+        if not pw:
+            return f"{name}: не настроено питание (ArcTV → Настроить)"
+        from .tvapps import open_live
+        return f"{name}: включаю телевизор, эфирное телевидение" if await open_live(hass, pw) else f"{name}: эфирное телевидение"
     if kind == "volume":
         # 1.2.16: громкость — у телевизора (Samsung), ArcTV для неё не нужно (24.12: в Lampa ответ «ArcTV не запущено»)
         pw = (getattr(c, "power", None) or {}).get(tv_id)
@@ -705,7 +718,8 @@ HANDLERS = [
     ("ArcTVProgPrev", "progprev", "Предыдущая передача (архив) на телевизоре ArcTV", None),
     ("ArcTVProgStart", "progstart", "Текущая передача с начала на телевизоре ArcTV", None),
     ("ArcTVSeek", "seek", "Перемотка на телевизоре ArcTV: minutes — минут, dir — back / fwd", {"minutes": vol.Any(cv.string, int), "dir": cv.string}),
-    ("ArcTVLive", "live", "Вернуться в прямой эфир на телевизоре ArcTV", None),
+    ("ArcTVLive", "live", "«Прямой эфир»: если в ArcTV идёт канал — вернуться в эфир этого канала, иначе — включить эфирное телевидение; телевизор выключен — включить", None),
+    ("ArcTVBroadcast", "broadcast", "«Эфирное телевидение» (эфирное ТВ, антенна): закрыть приложение, что бы ни было открыто, и включить эфирное ТВ; телевизор выключен — включить", None),
     ("ArcTVMenu", "menu", "Выйти в меню ArcTV на телевизоре", None),
     ("ArcTVPause", "pause", "Пауза на телевизоре ArcTV", None),
     ("ArcTVPlay", "play", "Продолжить показ (снять с паузы) на телевизоре ArcTV", None),
@@ -933,6 +947,11 @@ intents:
       - sentences:
           - "[<please>] [вернись|верни|включи|переключи] (в эфир|на эфир|прямой эфир|в прямой эфир) [<room>]"
           - "эфир [<room>]"
+  ArcTVBroadcast:
+    data:
+      - sentences:
+          - "[<please>] (включи|включай|поставь|открой|давай|покажи|переключи [на]|вернись [на]|верни) (эфирное|обычное) (телевидение|телевиденье|тв) [<room>]"
+          - "эфирное (телевидение|телевиденье|тв) [<room>]"
   ArcTVMenu:
     data:
       - sentences:
