@@ -171,6 +171,8 @@ def cancel_live(hass: HomeAssistant, pw: str | None = None) -> None:
 
 async def open_live(hass: HomeAssistant, pw: str) -> bool:
     """Эфирное ТВ: выключен — включить, приложение на экране — закрыть (в фоне). True — телевизор был выключен."""
+    from .lampa import cancel_search
+    cancel_search(hass, pw=pw)
     cancel_live(hass, pw)
     st = hass.states.get(pw)
     was_off = not st or st.state in OFF

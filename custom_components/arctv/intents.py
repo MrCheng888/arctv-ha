@@ -259,7 +259,9 @@ async def _resolve(c: Any, tv_id: str, name: str) -> str | None:
 
 async def start_arctv(hass: HomeAssistant, tv_id: str, mp: str | None) -> None:
     """Запустить ArcTV (1.2.18: кнопка питания больше не запускает — метод проигрывателя)."""
+    from .lampa import cancel_search
     from .tvapps import cancel_live
+    cancel_search(hass, tv_id=tv_id)
     cancel_live(hass)
     p = hass.data.get(DOMAIN + "_players", {}).get(tv_id)
     if p is not None:
@@ -278,6 +280,9 @@ async def launch_app(hass: HomeAssistant, c: Any, tv: dict, want: str) -> str:
     from .tvapps import app_ids, cancel_live, find_id, launch_fast
     cancel_live(hass, pw)
     app = _match_app(_apps_of(hass, pw), want)
+    if _app_key(app or want) != "lampa":
+        from .lampa import cancel_search
+        cancel_search(hass, tv_id=tv_id)
     aid = find_id(app_ids(hass, pw), app or want)   # 1.2.21: по ID — быстро, как Наталкин кинозал
     if st.state in ("off", "unavailable", "unknown"):
         await _svc(hass, "media_player", "turn_on", pw)
@@ -330,6 +335,8 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
             return "Какой текст показать?"
         await c.api.notify(msg, None, None if tv is None else tv_id, color if color in ("red", "yellow", "green", "blue") else None)
         return f"{name}: показываю сообщение"
+    if kind == "lampa_search":
+        return await _lampa_search(hass, tv, slots)
     if kind in ("lampa", "app"):
         # 1.2.9: Lampa; 1.2.17: любое приложение телевизора (источник Samsung). Выключен — включить (только питание,
         # без ArcTV) и запустить, когда Samsung получит список приложений
@@ -442,6 +449,29 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
             s += f", архив, отставание {lag} мин"
         return s
     return "Не понял команду"
+
+
+async def _lampa_search(hass: HomeAssistant, tv: dict, slots: dict) -> str:
+    """1.3.0 (решено пользователем 26.12): «найди в Лампе …» — включить телевизор и Lampa, если надо, и открыть поиск.
+    Идёт фильм — спросить, прерывать ли."""
+    from .lampa import KEY as LAMPA, clean_query
+    name, q = _say(tv), clean_query(slots.get("query"))
+    if not q:
+        return "Что найти в Lampa?"
+    hub = hass.data.get(LAMPA)
+    x = next((x for x in hub._all() if x[1]["id"] == tv["id"]), None) if hub else None
+    if not x or not hub.can(tv):
+        return f"{name}: на этом телевизоре Lampa нет, назовите другую комнату"
+    req = hub.search(*x, q, str(slots.get("force") or "").lower() in ("yes", "true", "1", "да"))
+    await hub._wait(req, 5)
+    if req.status == "busy":
+        _pending.clear()
+        _pending.update({"kind": "lampa_search", "slots": {"query": q, "force": "yes"}, "room": name, "confirm": True, "at": time.monotonic()})
+        return f"{name}: идёт фильм. Остановить и искать «{q}»?"
+    if req.status in ("turning_on", "opening"):
+        return f"{name}: {'включаю телевизор' if req.status == 'turning_on' else 'открываю Lampa'}, ищу «{q}»"
+    return {"opened": f"{name}: ищу в Lampa «{q}»", "manual": f"{name}: откройте Lampa пультом и повторите",
+            "tv_off": f"{name}: телевизор не включился"}.get(req.status, f"{name}: Lampa не ответила")
 
 
 # 1.2.17: приложения телевизора голосом (решено пользователем 25.12): «включи YouTube в спальне», «… на телевизоре»,
@@ -613,7 +643,10 @@ class ArcTVHandler(intent.IntentHandler):
     async def async_handle(self, intent_obj: intent.Intent) -> intent.IntentResponse:
         hass = intent_obj.hass
         slots = {k: v.get("value") for k, v in (intent_obj.slots or {}).items()}
-        room = slots.pop("room", None) or _room_of_device(hass, intent_obj.device_id)
+        named = slots.pop("room", None)
+        if named and self.kind == "lampa_search":
+            slots["named"] = True
+        room = named or _room_of_device(hass, intent_obj.device_id)
         return await run(hass, intent_obj, self.kind, room, slots)
 
 
@@ -645,8 +678,31 @@ def _split_msg(hass: HomeAssistant, slots: dict, room: str | None) -> tuple[dict
     return slots, room
 
 
+def _split_query(hass: HomeAssistant, slots: dict, room: str | None) -> tuple[dict, str | None]:
+    """Комната в начале или в конце запроса — только с предлогом: «в спальне Кухня» — сериал «Кухня» в Спальне.
+    Названная комната важнее комнаты колонки."""
+    q = _clean_msg(slots.get("query"))
+    q = re.sub(r"\s+(на телевизоре|по телевизору|на тв)$", "", q, flags=re.I)
+    words = sorted({w for ws in _rooms(hass).values() for w in ws}, key=len, reverse=True)
+    alt = "|".join(re.escape(w) for w in words)
+    if alt and not slots.get("named"):
+        m = re.match(rf"^(?:в|во|на)\s+({alt})\s+(.+)$", q, flags=re.I)
+        if m:
+            room, q = m.group(1), m.group(2)
+        else:
+            m = re.match(rf"^(.+?)\s+(?:в|во|на)\s+({alt})$", q, flags=re.I)
+            if m:
+                q, room = m.group(1), m.group(2)
+    m = re.match(r"^(?:фильм|кино|сериал|мультфильм|мультик|передачу)\s+(.+)$", q, flags=re.I)
+    slots["query"] = _clean_msg(m.group(1) if m else q)
+    slots.pop("named", None)
+    return slots, room
+
+
 async def run(hass: HomeAssistant, intent_obj: intent.Intent, kind: str, room: str | None, slots: dict) -> intent.IntentResponse:
     resp = intent_obj.create_response()
+    if kind == "lampa_search":
+        slots, room = _split_query(hass, dict(slots), room)
     if kind == "notify":
         slots, room = _split_msg(hass, dict(slots), room)
         if slots.get("all") or str(room or "").lower() in ("все", "всех", "all"):
@@ -694,12 +750,33 @@ class ArcTVRoomHandler(intent.IntentHandler):
         hass = intent_obj.hass
         room = (intent_obj.slots.get("room") or {}).get("value")
         p = dict(_pending)
-        if not p or time.monotonic() - p.get("at", 0) > PENDING_S:
+        if not p or p.get("confirm") or time.monotonic() - p.get("at", 0) > PENDING_S:
             _pending.clear()
             resp = intent_obj.create_response()
             resp.async_set_speech("Не понял, что сделать в этой комнате")
             return resp
-        return await run(hass, intent_obj, p["kind"], room, p.get("slots") or {})
+        slots = dict(p.get("slots") or {})
+        if p["kind"] == "lampa_search":
+            slots["named"] = True   # комнату только что назвали: «Кухня» в запросе — название
+        return await run(hass, intent_obj, p["kind"], room, slots)
+
+
+class ArcTVConfirmHandler(intent.IntentHandler):
+    """«Да» / «нет» на вопрос «Идёт фильм. Остановить?»."""
+
+    intent_type = "ArcTVConfirm"
+    description = "Ответ «да» или «нет» на вопрос ArcTV"
+    slot_schema = {vol.Required("answer"): cv.string}
+
+    async def async_handle(self, intent_obj: intent.Intent) -> intent.IntentResponse:
+        p = dict(_pending)
+        ok = p.get("confirm") and time.monotonic() - p.get("at", 0) <= PENDING_S
+        _pending.clear()
+        if ok and (intent_obj.slots.get("answer") or {}).get("value") == "yes":
+            return await run(intent_obj.hass, intent_obj, p["kind"], p["room"], {**p["slots"], "named": True})
+        resp = intent_obj.create_response()
+        resp.async_set_speech("Хорошо, фильм не трогаю" if ok else "Не понял, к чему это относится")
+        return resp
 
 
 HANDLERS = [
@@ -707,6 +784,8 @@ HANDLERS = [
     ("ArcTVNotify", "notify", "Показать сообщение на телевизоре ArcTV: message — текст; room — комната, или all = \"all\" — на всех телевизорах; color — red / yellow / green / blue (необязательно)",
      {"message": cv.string, "all": cv.string, "color": cv.string}),
     ("ArcTVLampa", "lampa", "Запустить приложение Lampa на телевизоре (где оно есть); телевизор выключен — включить", None),
+    ("ArcTVLampaSearch", "lampa_search", "Найти фильм или сериал в приложении Lampa на телевизоре: query — название; телевизор и Lampa включатся сами. force = \"yes\" — только если идёт фильм и пользователь подтвердил, что его остановить",
+     {"query": cv.string, "force": cv.string}),
     ("ArcTVApp", "app", "Запустить приложение на телевизоре (YouTube, Netflix, MEGOGO, Spotify, Plex, SWEET.TV, Киевстар ТВ…): app — название; телевизор выключен — включить. Spotify и Lampa — только если просят на телевизоре (иначе это музыка / свет)",
      {"app": cv.string}),
     ("ArcTVStart", "start", "Запустить «Наталкин кинозал» (приложение ArcTV) на телевизоре и выйти в его меню; телевизор выключен — включить", None),
@@ -741,6 +820,7 @@ def async_setup_intents(hass: HomeAssistant) -> None:
         h._hass = hass
         intent.async_register(hass, h)
     intent.async_register(hass, ArcTVRoomHandler())
+    intent.async_register(hass, ArcTVConfirmHandler())
 
 
 # ----- файл фраз -----
@@ -819,7 +899,7 @@ def _room_anywhere(text: str) -> str:
         if in_intents and m:
             intent_name, seen = m.group(1), set()
         m = re.match(r'^(\s+- )"(.*)"$', line)
-        if in_intents and m and intent_name != "ArcTVRoom" and not re.search(r"(?<!\[)<room>(?!\])", m.group(2)):
+        if in_intents and m and intent_name not in ("ArcTVRoom", "ArcTVConfirm", "ArcTVLampaSearch") and not re.search(r"(?<!\[)<room>(?!\])", m.group(2)):
             core = re.sub(r"\s*\[?<room>\]?\s*", " ", m.group(2)).strip()
             toks, depth, cur = [], 0, ""
             for ch in core:   # слова верхнего уровня (скобки не разрываем)
@@ -885,6 +965,24 @@ intents:
           - "[<please>] (запусти|запускай|открой|включи|включай|давай) [приложение] (лампу|лампа|lampa) <ontv>"
           - "[<please>] (запусти|запускай|открой) [приложение] (лампу|лампа|lampa)"
           - "[<please>] (включи|открой|давай) приложение (лампу|лампа|lampa)"
+  ArcTVLampaSearch:
+    data:
+      - sentences:
+          - "[<please>] (найди|найти|ищи|поищи|отыщи|поиск) (в|на) (лампе|лампу|лампа|lampa) {arctv_query:query}"
+          - "[<please>] (найди|найти|ищи|поищи|отыщи) {arctv_query:query} (в|на) (лампе|лампа|lampa)"
+          - "[<please>] (найди|найти|ищи|поищи|отыщи) {arctv_query:query} (в|на) (лампе|лампа|lampa) (в|во|на) {room}"
+          - "(в|во|на) {room} (найди|найти|ищи|поищи|отыщи) (в|на) (лампе|лампа|lampa) {arctv_query:query}"
+          - "[<please>] (найди|найти|ищи|поищи|отыщи) (в|во|на) {room} (в|на) (лампе|лампа|lampa) {arctv_query:query}"
+  ArcTVConfirm:
+    data:
+      - sentences:
+          - "(да|да останови|останови фильм|да остановить)"
+        slots:
+          answer: "yes"
+      - sentences:
+          - "(нет|нет не надо|не останавливай)"
+        slots:
+          answer: "no"
   ArcTVStart:
     data:
       - sentences:
@@ -1028,6 +1126,8 @@ lists:
     values:
 @APPS_TV@
   arctv_message:
+    wildcard: true
+  arctv_query:
     wildcard: true
   arctv_color:
     values:

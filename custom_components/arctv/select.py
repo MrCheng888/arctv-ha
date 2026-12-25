@@ -135,6 +135,9 @@ class ArcTVAppSelect(ArcTVTvEntity, SelectEntity):
         if option == OTHER:   # это не приложение, открывать нечего
             self.async_write_ha_state()
             raise HomeAssistantError("ArcTV: «Другое» только показывает, что открыто приложение не из списка")
+        if option != "Lampa":
+            from .lampa import cancel_search
+            cancel_search(self.hass, tv_id=self.tv_id)
         cancel_live(self.hass, self._power)   # передумали: то, что откроют сейчас, закрывать не надо
         self._before = self._sel
         self._sel = option

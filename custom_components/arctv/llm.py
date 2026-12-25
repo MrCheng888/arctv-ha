@@ -14,7 +14,7 @@ from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
-SKIP = {"ArcTVRoom"}   # ответ комнатой на вопрос — только для локального помощника
+SKIP = {"ArcTVRoom", "ArcTVConfirm"}   # ответы на вопросы ArcTV — только для локального помощника
 
 
 @callback
