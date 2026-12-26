@@ -1,9 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.4.0, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.4.1, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.4.0';
+const VERSION = '1.4.1';
 const HOLD_MS = 1000;
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
 const DIRECT = '/goform/formiPhoneAppDirect.xml?';
@@ -115,13 +115,21 @@ class ArcTVMusicCard extends HTMLElement {
     this._reading = true;
     try {
       const [domain, service] = d.app.split('.'), n = this._n;
-      const r = await this._hass.callWS({ type: 'call_service', domain, service, return_response: true, service_data: { page: 'AppCommand.xml',
-        body: ['GetVolumeLevel', 'GetMuteStatus', 'GetSpABStatus', 'GetDimmer', 'GetToneControl', 'GetCDStatus'].map((x) => '<cmd id="1">' + x + '</cmd>').join('') } });
-      const p = String((r && r.response && r.response.content) || '').split('</cmd>'), num = (x, t) => { const m = new RegExp('<' + t + '>\\s*(\\d+)').exec(x || ''); return m ? +m[1] : undefined; };
-      if (p.length === 7 && d === this._dev && n === this._n) {   // n — пока читали, ничего не нажимали
-        this._real = { vol: num(p[0], 'dispvalue'), mute: /<mute>\s*on/i.test(p[1]), spk: num(p[2], 'value'), dim: num(p[3], 'value'), bass: num(p[4], 'bassboost'),
-          disc: (/<playstatus>\s*(\w+)/.exec(p[5]) || [])[1] || '', track: num(p[5], 'trackno') };
+      const ask = async (list) => {   // не больше пяти вопросов сразу — иначе аппарат отвечает ошибкой
+        const r = await this._hass.callWS({ type: 'call_service', domain, service, return_response: true, service_data: { page: 'AppCommand.xml', body: list.map((x) => '<cmd id="1">' + x + '</cmd>').join('') } });
+        const p = String((r && r.response && r.response.content) || '').split('</cmd>');
+        return p.length === list.length + 1 && d === this._dev && n === this._n ? p : null;   // n — пока читали, ничего не нажимали
+      };
+      const num = (x, t) => { const m = new RegExp('<' + t + '>\\s*(\\d+)').exec(x || ''); return m ? +m[1] : undefined; };
+      const p = await ask(['GetVolumeLevel', 'GetMuteStatus', 'GetSpABStatus', 'GetDimmer', 'GetToneControl']);
+      if (p) {
+        Object.assign(this._real, { vol: num(p[0], 'dispvalue'), mute: /<mute>\s*on/i.test(p[1]), spk: num(p[2], 'value'), dim: num(p[3], 'value'), bass: num(p[4], 'bassboost') });
         this._update();
+      }
+      const s = this._state(d.media_player);
+      if (s && s.attributes.source === 'CD') {
+        const q = await ask(['GetCDStatus']);
+        if (q) { Object.assign(this._real, { disc: (/<playstatus>\s*(\w+)/.exec(q[0]) || [])[1] || '', track: num(q[0], 'trackno') }); this._update(); }
       }
     } catch (e) { /* не ответил — оставить как было */ }
     this._reading = false;
@@ -244,9 +252,9 @@ class ArcTVMusicCard extends HTMLElement {
     this._name.textContent = d.name;
     this._foot.textContent = d.label || ''; this._foot.style.display = d.label ? '' : 'none';
     const src = on ? ALIAS[a.source] || a.source || '' : '';
-    if (on && !this._was) { this._was = true; this._read(); } else if (!on) { this._was = false; this._real = {}; }
+    if (on && (!this._was || this._src !== a.source)) { this._was = true; this._src = a.source; this._real.disc = ''; clearTimeout(this._readS); this._readS = setTimeout(() => this._read(), 300); }   // включили или сменили источник else if (!on) { this._was = false; this._real = {}; }
     const lv = this._real.vol !== undefined ? this._real.vol : a.volume_level != null ? Math.round(a.volume_level * 100) : null, muted = on && this._muted(), spk = this._real.spk;
-    const R = this._real, disc = src === 'CD' && R.disc ? { PLAY: 'трек ' + R.track, PAUSE: 'пауза', STOP: 'стоп' }[R.disc] || '' : '';
+    const R = this._real, disc = src === 'CD' && R.disc ? { PLAY: R.track ? 'трек ' + R.track : 'играет', PAUSE: 'пауза', STOP: 'стоп' }[R.disc] || '' : '';
     const vol = on && lv != null ? muted ? 'без звука' : 'громкость ' + lv : '';
     this.shadowRoot.querySelector('[data-key=mute]').classList.toggle('act', muted);
     this.shadowRoot.querySelector('[data-key=tone]').classList.toggle('act', on && !!R.bass);   // усиление баса включено
