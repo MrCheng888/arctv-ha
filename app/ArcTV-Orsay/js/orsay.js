@@ -124,7 +124,7 @@ Main.registerKeys = function () {
   Orsay.tvVolume();
 };
 
-// Скринсейвер: просьба до показа виджета теряется, поэтому решает и повторяет saver.js (1.2.9)
+// Скринсейвер: просьба до показа виджета теряется, поэтому решает и повторяет saver.js (1.3.1)
 if (Orsay.onTV) {
   Saver.set = function (off) {
     var p = Orsay.plugin;

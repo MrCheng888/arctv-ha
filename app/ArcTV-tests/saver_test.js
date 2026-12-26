@@ -1,4 +1,4 @@
-// Скринсейвер (1.2.9). Запуск: node ArcTV-tests/saver_test.js
+// Скринсейвер (1.3.1). Запуск: node ArcTV-tests/saver_test.js
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const J = path.join(__dirname, '..'); let ok = 0, bad = 0, now = 1e6;
 const t = (n, c, x) => { if (c) { ok++; console.log('  ✔ ' + n); } else { bad++; console.log('  ✘ ' + n, JSON.stringify(x)); } };
