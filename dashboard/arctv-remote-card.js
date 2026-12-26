@@ -1,6 +1,6 @@
-// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.4.0, 26.12.2026).
+// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.5.0, 26.12.2026).
 // Кнопки идут в remote.send_command интеграции Samsung. Описание и пример настройки — README.md рядом.
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const HOLD_MS = 1000;
 const KEYS = {
   source: 'KEY_SOURCE', ttx: 'KEY_TTX_MIX', prech: 'KEY_PRECH', volup: 'KEY_VOLUP', voldown: 'KEY_VOLDOWN', mute: 'KEY_MUTE',
@@ -8,7 +8,7 @@ const KEYS = {
   tools: 'KEY_TOOLS', info: 'KEY_INFO', up: 'KEY_UP', down: 'KEY_DOWN', left: 'KEY_LEFT', right: 'KEY_RIGHT', ok: 'KEY_ENTER',
   back: 'KEY_RETURN', exit: 'KEY_EXIT', red: 'KEY_RED', green: 'KEY_GREEN', yellow: 'KEY_YELLOW', blue: 'KEY_CYAN',
   rew: 'KEY_REWIND', play: 'KEY_PLAY', pause: 'KEY_PAUSE', ff: 'KEY_FF', stop: 'KEY_STOP',
-  size: 'KEY_PICTURE_SIZE', pmode: 'KEY_PMODE', sub: 'KEY_CAPTION',
+  size: 'KEY_PICTURE_SIZE',
 };
 for (let i = 0; i < 10; i++) KEYS['n' + i] = 'KEY_' + i;
 const k = (key, icon, label, text, cls) => ({ key, icon, label, text, cls });
@@ -20,11 +20,8 @@ const FIND = {
   no_plugin: ['bad', 'Lampa не ответила. Проверьте плагин в её расширениях'], manual: ['bad', 'Откройте Lampa пультом и повторите'],
   cancelled: ['bad', 'Поиск отменён'], error: ['bad', 'Не получилось открыть поиск'],
 };
-// Кнопки перемотки в сериале Lampa: признак «есть серия» — supported_features плеера
-const EPISODE = {
-  rew: { bit: 16, service: 'media_previous_track', icon: 'mdi:skip-previous', label: 'Предыдущая серия', was: ['mdi:rewind', 'Перемотка назад'] },
-  ff: { bit: 32, service: 'media_next_track', icon: 'mdi:skip-next', label: 'Следующая серия', was: ['mdi:fast-forward', 'Перемотка вперёд'] },
-};
+// ⏮ ⏭ — серии в Lampa или передачи в Кинозале: что на экране. Можно ли — supported_features плеера
+const SKIP = { prev: { bit: 16, service: 'media_previous_track' }, next: { bit: 32, service: 'media_next_track' } };
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
 
 const CSS = `
@@ -213,7 +210,7 @@ class ArcTVRemoteCard extends HTMLElement {
       k('left', 'mdi:menu-left', 'Влево', null, 'ar'), k('ok', null, null, 'ОК', 'ok'), k('right', 'mdi:menu-right', 'Вправо', null, 'ar'),
       k('back', 'mdi:undo-variant', null, 'Назад', 'two'), k('down', 'mdi:menu-down', 'Вниз', null, 'ar'), k('exit', 'mdi:exit-to-app', null, 'Выход', 'two')]));
     card.append(this._row('c4 g', [['red', 'Красная', 'A'], ['green', 'Зелёная', 'B'], ['yellow', 'Жёлтая', 'C'], ['blue', 'Синяя', 'D']].map(([c, l, t]) => k(c, null, l, t, 'clr ' + c))));
-    card.append(this._row('c4 sm', [k('size', null, 'Размер картинки', 'Размер'), k('pmode', null, 'Режим картинки', 'Режим'), k('sub', null, 'Субтитры', 'Субтитр.'), k('stop', 'mdi:stop', 'Стоп'),
+    card.append(this._row('c4 sm', [k('prev', 'mdi:skip-previous', 'Предыдущая серия или передача'), k('size', null, 'Размер картинки', 'Размер'), k('stop', 'mdi:stop', 'Стоп'), k('next', 'mdi:skip-next', 'Следующая серия или передача'),
       k('rew', 'mdi:rewind', 'Перемотка назад'), k('play', 'mdi:play', 'Воспроизвести'), k('pause', 'mdi:pause', 'Пауза'), k('ff', 'mdi:fast-forward', 'Перемотка вперёд')]));
     if (this._config.label) { const f = document.createElement('div'); f.className = 'foot'; f.textContent = this._config.label; card.append(f); }
     root.append(st, card);
@@ -342,14 +339,7 @@ class ArcTVRemoteCard extends HTMLElement {
     const film = on ? this._film(r.lampa_player) : '';
     this._info.className = this._msg ? 'err' : film ? 'film' : '';
     this._info.textContent = this._msg || film || (on ? extra || 'телевизор включён' : 'телевизор выключен');
-    Object.keys(EPISODE).forEach((key) => {
-      const ep = EPISODE[key], b = this.shadowRoot.querySelector('[data-key=' + key + ']');
-      const [icon, label] = this._episode(ep) ? [ep.icon, ep.label] : ep.was;
-      if (!b || b.getAttribute('aria-label') === label) return;
-      b.setAttribute('aria-label', label);
-      const ic = document.createElement('ha-icon'); ic.setAttribute('icon', icon);
-      b.replaceChildren(ic);
-    });
+    Object.keys(SKIP).forEach((x) => { this.shadowRoot.querySelector('[data-key=' + x + ']').disabled = !this._skip(x); });
     this._power.classList.toggle('on', on);
     this._power.setAttribute('aria-label', on ? 'Выключить: удерживать секунду' : 'Включить');
     [...this._top.children].forEach((b) => {
@@ -383,16 +373,24 @@ class ArcTVRemoteCard extends HTMLElement {
     if (done !== true) this._say('Чтобы выключить, держите секунду', 2500);
   }
 
-  _episode(ep) {
-    const p = this._isOn() ? this._state(this._room.lampa_player) : null;
-    return !!p && ['playing', 'paused'].includes(p.state) && !!((p.attributes || {}).supported_features & ep.bit);
+  // Чей плеер переключать: играющая Lampa, иначе играющий Кинозал; '' — переключать нечего
+  _skip(name) {
+    const r = this._room;
+    if (!this._isOn(r)) return '';
+    const id = [r.lampa_player, r.player].find((x) => { const p = this._state(x); return p && ['playing', 'paused'].includes(p.state); });
+    const a = id ? this._state(id).attributes || {} : {};
+    if (name === 'next' && a.arctv_mode === 'live') return '';   // прямой эфир — следующей передачи ещё нет
+    return a.supported_features & SKIP[name].bit ? id : '';
   }
 
   _key(name) {
     const r = this._room;
     if (!this._isOn(r)) { this._say('Телевизор выключен'); return; }
-    const ep = EPISODE[name];   // в Lampa идёт сериал и соседняя серия есть — ⏪ ⏩ переключают серии
-    if (ep && this._episode(ep)) { this._call('media_player', ep.service, { entity_id: r.lampa_player }); return; }
+    if (SKIP[name]) {
+      const id = this._skip(name);
+      if (id) this._call('media_player', SKIP[name].service, { entity_id: id });
+      return;
+    }
     this._call('remote', 'send_command', { entity_id: r.remote, command: [(r.keys && r.keys[name]) || KEYS[name]] });
   }
 
