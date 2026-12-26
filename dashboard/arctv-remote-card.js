@@ -1,6 +1,6 @@
-// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.2.0, 26.12.2026).
+// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.3.0, 26.12.2026).
 // Кнопки идут в remote.send_command интеграции Samsung. Описание и пример настройки — README.md рядом.
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const HOLD_MS = 1000;
 const KEYS = {
   source: 'KEY_SOURCE', ttx: 'KEY_TTX_MIX', prech: 'KEY_PRECH', volup: 'KEY_VOLUP', voldown: 'KEY_VOLDOWN', mute: 'KEY_MUTE',
@@ -43,6 +43,7 @@ ha-icon{--mdc-icon-size:22px;pointer-events:none}
 .name{text-align:center;line-height:1.3;min-width:0}
 .name b{display:block;font-size:19px;font-weight:500}
 .name span{display:block;font-size:12px;color:var(--m);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.name span.film{white-space:pre}
 .name span.err{color:#ff9a94;white-space:normal}
 .head .power{width:48px;height:48px;border-radius:50%;background:linear-gradient(#ee4b40,#c22a21);box-shadow:inset 0 1px 0 #ff9a94,0 1px 2px #000;color:#fff}
 .power.on::after{content:"";position:absolute;inset:0;background:#fff;opacity:.45;transform:scaleY(0);transform-origin:bottom}
@@ -101,7 +102,44 @@ class ArcTVRemoteCard extends HTMLElement {
   set hass(hass) { this._hass = hass; this._update(); }
   getCardSize() { return 14; }
   getGridOptions() { return { columns: 12, min_columns: 6 }; }
-  disconnectedCallback() { this._holdEnd(); this._findStop(); }
+  connectedCallback() {
+    if (!this._onLoc) this._onLoc = () => this._fromLink();
+    window.addEventListener('location-changed', this._onLoc);
+    clearInterval(this._tick);
+    this._tick = setInterval(() => { if (this._hass && this._config) this._update(); }, 15000);   // время фильма идёт
+    this._fromLink();
+  }
+
+  disconnectedCallback() {
+    this._holdEnd(); this._findStop();
+    clearInterval(this._tick);
+    window.removeEventListener('location-changed', this._onLoc);
+  }
+
+  // Значок на телефоне: /pult-tv/pult?poisk=1 — сразу поле «Поиск в Lampa»
+  _fromLink() {
+    if (!this._box || !this.isConnected) return;
+    const u = new URL(location.href);
+    if (!u.searchParams.has('poisk')) return;
+    const i = this._config.rooms.findIndex((r) => r.lampa);
+    if (i < 0 || (this._fixed >= 0 && this._fixed !== i)) return;
+    u.searchParams.delete('poisk');
+    history.replaceState(history.state, '', u.pathname + u.search + u.hash);   // обновили страницу — второй раз не открывать
+    if (this._cur !== i) this._select(i);
+    this._findOpen(true);
+    setTimeout(() => this._inp.focus(), 50);
+  }
+
+  // Что идёт в Lampa: «Мумия» и строкой ниже «0:42 из 2:04»
+  _film(id) {
+    const p = this._state(id);
+    if (!p || !['playing', 'paused'].includes(p.state)) return '';
+    const a = p.attributes || {}, dur = +a.media_duration || 0;
+    let pos = +a.media_position || 0;
+    if (p.state === 'playing' && a.media_position_updated_at) pos += Math.max(0, (Date.now() - Date.parse(a.media_position_updated_at)) / 1000);
+    const hm = (s) => { const m = Math.floor(s / 60); return Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0'); };
+    return (a.media_title || 'Видео') + (dur ? '\n' + hm(Math.min(pos, dur)) + ' из ' + hm(dur) : '\n') + (p.state === 'paused' ? ' · пауза' : '');
+  }
 
   get _room() { return this._config.rooms[this._cur]; }
   _state(id) { return id && this._hass ? this._hass.states[id] : undefined; }
@@ -296,8 +334,9 @@ class ArcTVRemoteCard extends HTMLElement {
     let extra = on && inf && !DEAD.includes(inf.state) ? inf.state : '';
     const ch = this._state(r.channel);   // канал — только пока открыт Кинозал (channel_app)
     if (extra && extra === r.channel_app && ch && !DEAD.includes(ch.state)) extra = ch.state;
-    this._info.className = this._msg ? 'err' : '';
-    this._info.textContent = this._msg || (on ? extra || 'телевизор включён' : 'телевизор выключен');
+    const film = on ? this._film(r.lampa_player) : '';
+    this._info.className = this._msg ? 'err' : film ? 'film' : '';
+    this._info.textContent = this._msg || film || (on ? extra || 'телевизор включён' : 'телевизор выключен');
     this._power.classList.toggle('on', on);
     this._power.setAttribute('aria-label', on ? 'Выключить: удерживать секунду' : 'Включить');
     [...this._top.children].forEach((b) => {
