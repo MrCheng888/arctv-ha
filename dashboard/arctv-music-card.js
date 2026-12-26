@@ -1,9 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.9.2, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.9.3, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.9.2';
+const VERSION = '1.9.3';
 const HOLD_MS = 500;    // питание — удержанием: и включить, и выключить
 const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
@@ -221,11 +221,15 @@ class ArcTVMusicCard extends HTMLElement {
   // Список песен держит интеграция ArcTV — следить за ним
   _follow() {
     const id = this._dev && this._dev.dlna, c = this._hass && this._hass.connection;
+    if (c && c !== this._conn && c.addEventListener) {   // связь прервалась и вернулась (HA перезапущен, телефон спал) — следить заново
+      this._conn = c;
+      c.addEventListener('ready', () => { if (c !== this._conn) return; this._fun = null; this._fid = ''; this._follow(); });
+    }
     if (!c || !this.isConnected || (this._fid || '') === (id || '')) return;
     this._unfollow();
     if (!id) return;
     this._fid = id;
-    const sub = c.subscribeMessage((q) => { if (this._fid === id) { this._q = q; this._update(); this._mark(); } }, { type: 'arctv/music/subscribe', media_player: id });
+    const sub = c.subscribeMessage((q) => { if (this._fid === id) { this._q = q; this._update(); this._mark(); } }, { type: 'arctv/music/subscribe', media_player: id }, { resubscribe: false });
     this._fun = sub;
     sub.catch(() => { if (this._fun === sub) { this._fun = null; clearTimeout(this._fw); this._fw = setTimeout(() => { if (this._fid === id && !this._fun) { this._fid = ''; this._follow(); } }, 15000); } });   // интеграция ещё не готова
   }
@@ -362,12 +366,13 @@ class ArcTVMusicCard extends HTMLElement {
       const m = mine ? { t: R.title, a: R.artist, who: R.album || TITLES[src] || src, paused: R.net === 'pause' } : null;
       const who = nas ? 'Песня ' + Q.n + ' из ' + Q.count + (Q.repeat === 'one' ? ' · повтор' : '') + (Q.paused ? ' · пауза' : '') : act === d.player ? (pa.media_album_name || '').trim() || 'Музыка из HA' : TITLES[src] || src;
       (m ? [m.who + (m.paused ? ' · пауза' : ''), m.t, m.a] : [who + (p && p.state === 'paused' && !Q.paused ? ' · пауза' : ''), fix(nas ? Q.title || pa.media_title : pa.media_title), fix((nas && Q.artist) || pa.media_artist)]).forEach((t, i) => { this._lines[i].textContent = t; });
-      const pic = m ? '' : pa.entity_picture_local || pa.entity_picture || '';
+      const pic = pa.entity_picture_local || pa.entity_picture || '';
       if (pic !== this._pic && !(nas && Q.paused)) {   // на паузе обложка остаётся
         this._pic = pic;
         this._cover.textContent = '';
-        this._cover.style.backgroundImage = pic ? 'url("' + String(this._hass.hassUrl ? this._hass.hassUrl(pic) : pic).replace(/["\\\n]/g, encodeURIComponent) + '")' : '';
-        if (!pic) { const i = document.createElement('ha-icon'); i.setAttribute('icon', 'mdi:music-note'); this._cover.append(i); }
+        this._cover.style.backgroundImage = '';
+        const i = document.createElement('ha-icon'); i.setAttribute('icon', 'mdi:music-note'); this._cover.append(i);
+        if (pic) this._photo(pic, String(this._hass.hassUrl ? this._hass.hassUrl(pic) : pic).replace(/["\\\n]/g, encodeURIComponent), 0);
       }
     }
     OFF.forEach((x) => { this.shadowRoot.querySelector('[data-key=' + x + ']').disabled = !(d.commands && d.commands[x]); });
@@ -376,6 +381,14 @@ class ArcTVMusicCard extends HTMLElement {
     Object.keys(SOURCES).forEach((x) => this.shadowRoot.querySelector('[data-key=' + x + ']').classList.toggle('act', !!src && this._sources(x).includes(src)));
     this._power.classList.toggle('on', on);
     this._power.setAttribute('aria-label', (on ? 'Выключить' : 'Включить') + ': удерживать полсекунды');
+  }
+
+  // Обложка не загрузилась (связь моргнула) — ещё три попытки
+  _photo(pic, url, n) {
+    const g = new Image();
+    g.onload = () => { if (pic === this._pic) { this._cover.textContent = ''; this._cover.style.backgroundImage = 'url("' + url + '")'; } };
+    g.onerror = () => { if (n < 3) setTimeout(() => { if (pic === this._pic) this._photo(pic, url, n + 1); }, 2000 * (n + 1)); };
+    g.src = url;
   }
 
   _source(a) { const x = this._real.src || a.source || ''; return NAMES[x] || x; }
