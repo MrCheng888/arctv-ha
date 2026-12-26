@@ -1,9 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.12.1, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.12.2, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.12.1';
+const VERSION = '1.12.2';
 const HOLD_MS = 500;    // питание (и включить, и выключить) «Стоп» и «Инфо» — удержанием
 const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
@@ -60,6 +60,7 @@ const words = (q) => {
   return [...new Set([...v, ...v.map((x) => [...x].map((c) => (c >= 'А' && c <= 'я' ? String.fromCharCode(c.charCodeAt(0) - 0x350) : c === 'ё' ? '¸' : c === 'Ё' ? '¨' : c)).join(''))])];
 };
 const FOUND = [['Исполнители', 'object.container.person'], ['Альбомы', 'object.container.album'], ['Песни', 'object.item.audioItem']];
+const plain = (t) => String(t || '').replace(/^[#\s]+/, '').replace(/\s+/g, ' ').trim().toLowerCase();
 const PAGE = 100, SONGS = 1000;
 const songs = (n) => { const d = n % 10, h = n % 100; return n + (d === 1 && h !== 11 ? ' песня' : d > 1 && d < 5 && (h < 12 || h > 14) ? ' песни' : ' песен'); };
 
@@ -386,7 +387,12 @@ class ArcTVMusicCard extends HTMLElement {
       const m = mine ? { t: R.title, a: R.artist, who: R.album || TITLES[src] || src, paused: R.net === 'pause' } : null;
       const who = nas ? 'Песня ' + Q.n + ' из ' + Q.count + (Q.repeat === 'one' ? ' · повтор песни' : Q.repeat === 'all' ? ' · повтор списка' : '') + (Q.paused ? ' · пауза' : '') : act === d.player && this._station() ? this._name1(this._station()) : act === d.player ? (pa.media_album_name || '').trim() || 'Музыка из HA' : TITLES[src] || src;
       (m ? [m.who + (m.paused ? ' · пауза' : ''), m.t, m.a] : [who + (p && p.state === 'paused' && !Q.paused ? ' · пауза' : ''), fix(nas ? Q.title || pa.media_title : pa.media_title), fix((nas && Q.artist) || pa.media_artist)]).forEach((t, i) => { this._lines[i].textContent = t; });
-      const pic = pa.entity_picture_local || pa.entity_picture || '';
+      let pic = pa.entity_picture_local || pa.entity_picture || '';
+      if (!pic && act === d.player && this._station()) {   // у станции нет картинки — логотип
+        const t = this._tuned(), nm = this._name1(this._station());
+        pic = (t && t.image) || (this._lgn === nm && this._lgu) || '';
+        if (!pic && nm !== 'Радио' && this._lgn !== nm) { this._lgn = nm; this._lgu = ''; this._logo(nm).then((v) => { if (this._lgn === nm && v) { this._lgu = v; this._update(); } }); }
+      }
       if (pic !== this._pic && !(nas && Q.paused)) {   // на паузе обложка остаётся
         this._pic = pic;
         this._cover.textContent = '';
@@ -415,8 +421,8 @@ class ArcTVMusicCard extends HTMLElement {
 
   _name1(u) {   // имя станции; список ещё не читали — прочитать
     if (!this._radios && !this._radioAsk) { this._radioAsk = true; this._stations().then(() => this._update()).catch(() => {}); }
-    const x = (this._radios || []).find((y) => y.uri === u);
-    return x ? x.name.replace(/^[#\s]+/, '') : 'Радио';
+    const x = this._tuned(), s = this._state(this._dev.player);
+    return String((x && x.name) || (s && s.attributes.media_album_name) || 'Радио').replace(/^[#\s]+/, '');
   }
 
   _noScr() { try { return localStorage.getItem('arctv-music-screen') === '0'; } catch (e) { return false; } }
@@ -648,6 +654,27 @@ class ArcTVMusicCard extends HTMLElement {
     const s = this._state(this._dev.player), u = s && s.state === 'playing' ? String(s.attributes.media_content_id || '') : '';
     return !this._list() && /:\/\/radio\//.test(u) ? u : '';
   }
+  // Она же в списке: адрес у играющей бывает другой (прямая ссылка), тогда — по названию, оно в поле альбома
+  _tuned() {
+    const u = this._station(), l = this._radios || [], s = this._state(this._dev.player);
+    const n = u ? plain(s.attributes.media_album_name) : '';
+    return u ? l.find((x) => x.uri === u) || (n && l.find((x) => plain(x.name) === n)) || null : null;
+  }
+  // Станция добавлена ссылкой — логотипа нет: взять у станции с тем же названием из каталога. Найденное телефон помнит
+  _logo(name) {
+    const n = plain(name);
+    if (!this._logos) { this._logos = new Map(); try { Object.entries(JSON.parse(localStorage.getItem('arctv-music-logos') || '{}')).forEach(([k1, v]) => this._logos.set(k1, Promise.resolve(v))); } catch (e) { /* хранилище недоступно */ } }
+    if (n && !this._logos.has(n)) {
+      this._logos.set(n, (this._lgq || Promise.resolve()).then(() => this._hass.callWS({ type: 'arctv/radio/search', query: name.replace(/^[#\s]+/, '').slice(0, 100) })).then((r) => {
+        const x = r.find((y) => y.image && plain(y.name) === n);
+        if (x) try { const m = JSON.parse(localStorage.getItem('arctv-music-logos') || '{}'); m[n] = x.image; localStorage.setItem('arctv-music-logos', JSON.stringify(m)); } catch (e) { /* хранилище недоступно */ }
+        return x ? x.image : '';
+      }).catch(() => { this._logos.delete(n); return ''; }));
+      this._lgq = this._logos.get(n);   // по одной, чтобы не засыпать поиск
+    }
+    return this._logos.get(n) || Promise.resolve('');
+  }
+
   async _showRadio(p, run) {
     const add = p.radio === 'add', q = (p.q || '').toLowerCase();
     this._fi.placeholder = add ? 'Название станции' : 'Найти в списке';
@@ -678,7 +705,8 @@ class ArcTVMusicCard extends HTMLElement {
     d.className = 'it'; im.className = 'im'; tx.className = 'tx'; d.dataset.uri = x.uri;
     tx.textContent = x.name.replace(/^[#\s]+/, '');
     i.setAttribute('icon', 'mdi:radio'); im.append(i);
-    if (x.image) { const g = new Image(); g.onload = () => { im.textContent = ''; im.classList.add('lg'); im.style.backgroundImage = 'url("' + g.src + '")'; }; g.src = x.image; }
+    const put = (url) => { if (url) { const g = new Image(); g.onload = () => { im.textContent = ''; im.classList.add('lg'); im.style.backgroundImage = 'url("' + g.src + '")'; }; g.src = url; } };
+    if (x.image || add) put(x.image); else this._logo(x.name).then(put);
     const b = this._btn({}, () => this._tune(x));
     b.append(im, tx);
     d.append(b);
@@ -707,12 +735,13 @@ class ArcTVMusicCard extends HTMLElement {
   async _star() {   // «Добавить в избранное»: играет станция — её, нет — поиск
     const u = this._station();
     if (!u) { this._open('add'); this._fi.focus(); return; }
-    if (/^library:/.test(u) || (this._added && this._added.has(u))) { this._say('Эта станция уже в избранном'); return; }
+    try { await this._stations(); } catch (e) { /* нет списка — добавить всё равно */ }
+    if (/^library:/.test(u) || this._tuned() || (this._added && this._added.has(u))) { this._say('Эта станция уже в избранном'); return; }
     if (await this._keep(u)) this._say('Станция добавлена в избранное');
   }
   async _channel(step) {   // ⏮ ⏭ во время радио — соседняя станция избранного
     try {
-      const l = await this._stations(), u = this._station(), i = l.findIndex((x) => x.uri === u);
+      const l = await this._stations(), i = l.indexOf(this._tuned());
       if (l.length) this._tune(l[i < 0 ? 0 : (i + step + l.length) % l.length]);
     } catch (e) { this._say('Не получилось: ' + ((e && e.message) || 'ошибка')); }
   }
@@ -797,7 +826,7 @@ class ArcTVMusicCard extends HTMLElement {
     setTimeout(() => { this._hdT.textContent = this._path[this._path.length - 1].title; }, 900);
   }
   _mark() { if (this._ls) this._ls.querySelectorAll('.it').forEach((x) => x.classList.toggle('now', !!this._q && this._q.on && x.dataset.id === this._q.id));
-    if (this._ls && this._path[0].radio) { const u = this._station(); this._ls.querySelectorAll('.it').forEach((x) => x.classList.toggle('now', !!u && x.dataset.uri === u)); }
+    if (this._ls && this._path[0].radio) { const u = this._station(), t = this._tuned(); this._ls.querySelectorAll('.it').forEach((x) => x.classList.toggle('now', !!u && (x.dataset.uri === u || (!!t && x.dataset.uri === t.uri)))); }
     const sh = this._ls && this._ls.querySelector('.sh');
     if (sh) {
       const on = !!this._q && this._q.on && this._q.shuffle && (this._from === this._path[this._path.length - 1].id || !!this._ls.querySelector('.now'));
