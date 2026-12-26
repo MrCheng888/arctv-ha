@@ -1,9 +1,9 @@
 """ArcTV: музыка с NAS на сетевом плеере (1.6.0, решено пользователем 26.12).
 
 Плеер сам берёт исходный файл с NAS (DLNA), HA только говорит, какой. Такой плеер (dlna_dmr) помнит одну песню, поэтому список
-держим здесь: песня кончилась — даём следующую. Остановили пультом или включили другое — список заканчивается сам.
-Паузы у плеера по DLNA нет, и без музыки он через минуту засыпает: запоминаем место, останавливаем, потом включаем с того же
-места (1.6.1). Список хранится до перезапуска HA. Выбирает музыку карточка arctv-music-card: команды arctv/music/play, cmd, subscribe;
+держим здесь: песня кончилась — даём следующую. Паузы у плеера по DLNA нет, и без музыки он через минуту засыпает: запоминаем
+место, останавливаем, потом включаем с того же места. 1.6.2 (решено пользователем 26.12): остановили, выключили или включили
+другое — последняя песня и место хранятся на диске без срока; спящий плеер кнопка ⏯ не включает (это решает карточка). Выбирает музыку карточка arctv-music-card: команды arctv/music/play, cmd, subscribe;
 обложки — /api/arctv/art (телефон снаружи NAS не видит).
 """
 from __future__ import annotations
@@ -24,10 +24,11 @@ from yarl import URL
 from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.components import websocket_api
 from homeassistant.components.http import HomeAssistantView
-from homeassistant.const import EVENT_CALL_SERVICE
+from homeassistant.const import EVENT_CALL_SERVICE, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.event import async_call_later, async_track_state_change_event
+from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.storage import Store
 
 _LOGGER = logging.getLogger(__name__)
 KEY = "arctv_music"
@@ -37,7 +38,6 @@ RESTART = 5           # с, «назад» после этого — в нача
 WAKE = 20             # с, ждём плеер: просыпаясь, он на пару секунд пропадает из сети
 START = 10            # с, ждём начала песни
 TRIES = 3             # раз включаем одну песню
-PAUSE = 6 * 3600      # с, дольше паузу не помним
 GONE = ("unavailable", "unknown")
 FAILS = 3             # не включились подряд — остановиться
 SETTLE = 0.4          # с, играет уже новая песня, а не остаток прежней
@@ -58,7 +58,6 @@ class Queue:
         self.repeat = "off"
         self.paused = False
         self._artist = ""
-        self._forget: Callable[[], None] | None = None
         self._subs: list[Callable[[dict], None]] = []
         self._task: asyncio.Task | None = None
         self._switching = False
@@ -80,11 +79,26 @@ class Queue:
         return lambda: self._subs.remove(cb)
 
     def _tell(self) -> None:
+        self.save()
         for cb in list(self._subs):
             cb(self.info())
 
     def _clock(self) -> float:
         return self._pos0 + (time.monotonic() - self._t0 if self._t0 is not None else 0)
+
+    # ----- память -----
+    save: Callable[[], None] = staticmethod(lambda: None)
+
+    def dump(self) -> dict | None:
+        if not self.on:
+            return None
+        return {"items": self.items, "order": self.order, "pos": self.pos, "shuffle": self.shuffle, "repeat": self.repeat,
+                "artist": self._artist, "at": round(self._clock(), 1)}
+
+    def restore(self, d: dict) -> None:
+        self.items, self.order, self.pos = d["items"], d["order"], d["pos"]
+        self.shuffle, self.repeat, self._artist, self._pos0 = d["shuffle"], d["repeat"], d["artist"], d["at"]
+        self.on = self.paused = True
 
     # ----- команды -----
     def play(self, items: list[dict], index: int, shuffle: bool) -> None:
@@ -119,13 +133,14 @@ class Queue:
             if self.paused:
                 self._go(self._pos0)
             elif self._seen:
-                self._pause()
+                self._hold(self._clock())
+                self.hass.async_create_task(self._call("media_stop"))
             else:
                 return False
         elif cmd == "stop":
-            silent = self.paused
-            self.end()
-            if not silent:
+            playing = not self.paused
+            self._hold(0)   # ⏯ потом начнёт эту песню сначала
+            if playing:
                 self.hass.async_create_task(self._call("media_stop"))
         elif cmd == "shuffle":
             cur = self.order[self.pos]
@@ -139,23 +154,17 @@ class Queue:
             return False
         return True
 
-    def _pause(self) -> None:
-        self._pos0, self._t0, self._seen, self.paused = self._clock(), None, False, True
-        self._forget = async_call_later(self.hass, PAUSE, lambda _now: self.end())
-        self._tell()
-        self.hass.async_create_task(self._call("media_stop"))
-
-    def _resumed(self) -> None:
-        self.paused = False
-        if self._forget:
-            self._forget()
-            self._forget = None
-
-    def end(self) -> None:
-        self._resumed()
+    def _hold(self, at: float) -> None:
+        """Больше не играет — запомнить песню и место."""
         if self._task and not self._task.done():
             self._task.cancel()
-        self.on = self._switching = self._seen = False
+        self._pos0, self._t0, self._seen, self._switching, self.paused = at, None, False, False, True
+        self._tell()
+
+    def end(self) -> None:
+        if self._task and not self._task.done():
+            self._task.cancel()
+        self.on = self.paused = self._switching = self._seen = False
         self._tell()
 
     def _step(self, by_user: bool = False) -> bool:
@@ -179,10 +188,10 @@ class Queue:
         await self.hass.services.async_call("media_player", service, {"entity_id": self.entity, **data}, blocking=True)
 
     def _go(self, at: float = 0) -> None:
-        self._resumed()
+        self.paused = False
         if self._task and not self._task.done():
             self._task.cancel()
-        self._switching, self._seen, self._pos0, self._t0 = True, False, 0.0, None
+        self._switching, self._seen, self._pos0, self._t0 = True, False, at, None
         self._tell()
         self._task = self.hass.async_create_background_task(self._start(at), "arctv_music")
 
@@ -234,7 +243,7 @@ class Queue:
                 at = 0
             if fails >= FAILS or self.pos + 1 >= len(self.order):
                 self._task = None
-                self.end()
+                self._hold(0)
                 return
             self.pos += 1
             self._tell()
@@ -252,12 +261,6 @@ class Queue:
 
     @callback
     def _state(self, event: Event) -> None:
-        if self.on and self.paused:
-            new = event.data.get("new_state")
-            url = new.attributes.get("media_content_id") if new and new.state in BUSY else None
-            if url and self._url and url != self._url:   # на паузе включили другое
-                self.end()
-            return
         if not self.on or self._switching or not self._seen:
             return
         new = event.data.get("new_state")
@@ -265,7 +268,7 @@ class Queue:
         if state in BUSY:
             url = new.attributes.get("media_content_id")
             if url and self._url and url != self._url:   # плеер занял кто-то другой
-                self.end()
+                self._hold(self._clock())
                 return
             self._url = self._url or url
             artist = str(new.attributes.get("media_artist") or "")
@@ -281,14 +284,15 @@ class Queue:
             dur = float((old.attributes.get("media_duration") if old else 0) or 0)
             if state in ("idle", "on") and (not dur or dur - self._clock() < TAIL):
                 self._step()
-            else:
-                self.end()
+            else:   # выключили, сменили источник, остановили другим пультом
+                self._hold(self._clock())
 
 
 def _queue(hass: HomeAssistant, entity: str) -> Queue:
     queues = hass.data[KEY]
     if entity not in queues:
-        queues[entity] = Queue(hass, entity)
+        q = queues[entity] = Queue(hass, entity)
+        q.save = hass.data[KEY + "_save"]
     return queues[entity]
 
 
@@ -366,7 +370,23 @@ class ArtView(HomeAssistantView):
 async def async_setup_music(hass: HomeAssistant) -> None:
     if KEY in hass.data:
         return
-    hass.data[KEY] = {}
+    queues: dict[str, Queue] = {}
+    hass.data[KEY] = queues
+    store: Store = Store(hass, 1, KEY)
+
+    def _dump() -> dict:
+        return {e: d for e, q in queues.items() if (d := q.dump())}
+    hass.data[KEY + "_save"] = lambda: store.async_delay_save(_dump, 3)
+    try:
+        for ent, data in (await store.async_load() or {}).items():
+            _queue(hass, ent).restore(data)
+    except Exception as err:  # noqa: BLE001 — память испорчена: начать с чистой
+        _LOGGER.warning("ArcTV: последняя песня не прочиталась: %s", err)
+        queues.clear()
+
+    async def _stopping(_event: Event) -> None:
+        await store.async_save(_dump())   # место в песне — на момент остановки HA
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _stopping)
     hass.http.register_view(ArtView())
     for cmd in (ws_play, ws_cmd, ws_subscribe):
         websocket_api.async_register_command(hass, cmd)

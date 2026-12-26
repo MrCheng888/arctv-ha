@@ -1,9 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.9.3, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.9.4, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.9.3';
+const VERSION = '1.9.4';
 const HOLD_MS = 500;    // питание — удержанием: и включить, и выключить
 const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
@@ -211,11 +211,12 @@ class ArcTVMusicCard extends HTMLElement {
   _state(id) { return id && this._hass ? this._hass.states[id] : undefined; }
   _busy(id) { const s = this._state(id); return !!s && ['playing', 'paused', 'buffering'].includes(s.state); }
   _isOn() { const s = this._state(this._dev.media_player); return (!!s && !DEAD.includes(s.state)) || (this._list() && !this._q.paused); }   // музыку с NAS аппарат начинает раньше, чем HA заметит включение
-  // Играет список с NAS или он на паузе: на паузе аппарат может и уснуть, но если выбран другой источник — кнопки уже для него
+  // Играет список с NAS или он на паузе. Пауза — только у включённого аппарата на «Музыкальном сервере», когда на нём не играет другое (решено 26.12)
   _list() {
     const q = this._q, s = this._state(this._dev.media_player);
     if (!q || !q.on) return false;
-    return q.paused ? !s || DEAD.includes(s.state) || this._source(s.attributes) === 'Music Server' : this._busy(this._dev.dlna);
+    const busy = this._busy(this._dev.dlna);
+    return q.paused ? !busy && !!s && !DEAD.includes(s.state) && this._source(s.attributes) === 'Music Server' && this._real.net !== 'play' : busy;
   }
 
   // Список песен держит интеграция ArcTV — следить за ним
@@ -401,7 +402,7 @@ class ArcTVMusicCard extends HTMLElement {
     if (!this._isOn() && !(own && PLAY[key]) && !(this._list() && (PLAY[key] || key === 'shuffle' || key === 'repeat'))) { this._say((d.label || d.name) + ' выключен'); return; }
     if (cmd) { this._send(cmd, key); return; }
     if (this._list()) {   // музыка с NAS: листать — по списку
-      if (['next', 'prev', 'play', 'stop', 'shuffle', 'repeat'].includes(key)) { this._ws(key); return; }
+      if (['next', 'prev', 'play', 'stop', 'shuffle', 'repeat'].includes(key)) { this._ws(key); this._changed({ net: '' }, 3000); return; }
     }
     const R = this._real;
     if (key === 'speaker' && d.app) {   // A → B → A + B
@@ -483,7 +484,6 @@ class ArcTVMusicCard extends HTMLElement {
     const id = this._dev.media_player, on = this._isOn();   // что делать — решает состояние в начале нажатия
     this._hold(this._power, HOLD_MS, 'полсекунды', () => {
       if (!on) this._say('включаю…', 6000);
-      if (on && this._q && this._q.paused) this._ws('stop');   // выключили сами — паузу забыть
       this._call('media_player', on ? 'turn_off' : 'turn_on', { entity_id: id });
     });
   }
