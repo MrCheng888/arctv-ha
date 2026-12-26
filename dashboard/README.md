@@ -106,6 +106,6 @@
    "player": "media_player.arctv_gostinaia"
   }
  ],
- "label": "для Samsung TV"
+ "label": "Samsung"
 }
 ```
