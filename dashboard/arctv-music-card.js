@@ -1,9 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.9.4, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.9.5, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.9.4';
+const VERSION = '1.9.5';
 const HOLD_MS = 500;    // питание — удержанием: и включить, и выключить
 const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
@@ -215,8 +215,8 @@ class ArcTVMusicCard extends HTMLElement {
   _list() {
     const q = this._q, s = this._state(this._dev.media_player);
     if (!q || !q.on) return false;
-    const busy = this._busy(this._dev.dlna);
-    return q.paused ? !busy && !!s && !DEAD.includes(s.state) && this._source(s.attributes) === 'Music Server' && this._real.net !== 'play' : busy;
+    const z = this._state(this._dev.dlna), busy = this._busy(this._dev.dlna);
+    return q.paused ? !(z && ['playing', 'buffering'].includes(z.state)) && !!s && !DEAD.includes(s.state) && this._source(s.attributes) === 'Music Server' && this._real.net !== 'play' : busy;
   }
 
   // Список песен держит интеграция ArcTV — следить за ним
@@ -365,7 +365,7 @@ class ArcTVMusicCard extends HTMLElement {
     this._scr.hidden = !show;
     if (show) {
       const m = mine ? { t: R.title, a: R.artist, who: R.album || TITLES[src] || src, paused: R.net === 'pause' } : null;
-      const who = nas ? 'Песня ' + Q.n + ' из ' + Q.count + (Q.repeat === 'one' ? ' · повтор' : '') + (Q.paused ? ' · пауза' : '') : act === d.player ? (pa.media_album_name || '').trim() || 'Музыка из HA' : TITLES[src] || src;
+      const who = nas ? 'Песня ' + Q.n + ' из ' + Q.count + (Q.repeat === 'one' ? ' · повтор песни' : Q.repeat === 'all' ? ' · повтор списка' : '') + (Q.paused ? ' · пауза' : '') : act === d.player ? (pa.media_album_name || '').trim() || 'Музыка из HA' : TITLES[src] || src;
       (m ? [m.who + (m.paused ? ' · пауза' : ''), m.t, m.a] : [who + (p && p.state === 'paused' && !Q.paused ? ' · пауза' : ''), fix(nas ? Q.title || pa.media_title : pa.media_title), fix((nas && Q.artist) || pa.media_artist)]).forEach((t, i) => { this._lines[i].textContent = t; });
       const pic = pa.entity_picture_local || pa.entity_picture || '';
       if (pic !== this._pic && !(nas && Q.paused)) {   // на паузе обложка остаётся
@@ -598,7 +598,7 @@ class ArcTVMusicCard extends HTMLElement {
     d.dataset.id = x.media_content_id;
     tx.textContent = fix(x.title);
     this._art(im, x.thumbnail || (dir && !x.icon ? x.media_content_id : ''), x.icon || (dir ? 'mdi:folder-music' : 'mdi:music-note'));
-    const b = this._btn({}, () => { if (dir) this._into(x); else { this._from = this._path[this._path.length - 1].id; this._play(tracks, tracks.indexOf(x)); } });
+    const b = this._btn({}, () => { if (dir) this._into(x); else { this._from = this._path[this._path.length - 1].id; this._play(tracks, tracks.indexOf(x), false, true); } });
     b.append(im, tx);
     d.append(b);
     return d;
@@ -660,12 +660,12 @@ class ArcTVMusicCard extends HTMLElement {
     if (out.length) this._play(out, shuffle ? Math.floor(Math.random() * out.length) : 0, shuffle);
   }
 
-  async _play(l, i, shuffle = false) {
+  async _play(l, i, shuffle = false, single = false) {   // single — выбрана одна песня: «Повтор» повторит её, а не всю папку
     const from = Math.max(0, Math.min(i - SONGS / 2, l.length - SONGS)), part = l.slice(from, from + SONGS);
     this._haptic('success');
     this._hdT.textContent = 'Включаю…';
     try {
-      await this._hass.callWS({ type: 'arctv/music/play', media_player: this._dev.dlna, index: i - from, shuffle,
+      await this._hass.callWS({ type: 'arctv/music/play', media_player: this._dev.dlna, index: i - from, shuffle, single,
         items: part.map((x) => ({ id: x.media_content_id, type: x.media_content_type, title: x.title })) });
       this._changed({ src: 'Music Server', title: '' }, 4000);
     } catch (e) { this._note('Не получилось: ' + ((e && e.message) || 'ошибка')); }
