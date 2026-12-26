@@ -1,9 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.11.1, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.12.0, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.11.1';
+const VERSION = '1.12.0';
 const HOLD_MS = 500;    // питание (и включить, и выключить) «Стоп» и «Инфо» — удержанием
 const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
@@ -41,8 +41,8 @@ const NETS = ['Internet Radio', 'Music Server', 'Front USB', 'Rear USB', 'Favori
 for (let i = 0; i < 10; i++) COMMANDS['n' + i] = cd('tenkey', i);
 const SPK = { 1: 'A', 2: 'B', 3: 'A + B' };
 const PLAY = { prev: 'media_previous_track', play: 'media_play_pause', stop: 'media_stop', next: 'media_next_track' };
-// По сети таких команд у аппарата нет: кнопки серые, пока в настройке карточки (commands) не появится своя команда, например ИК
-const OFF = ['favadd', 'fav', 'queue', 'option', 'volab', 'setup'];
+// Серые, если в настройке карточки нет ни radio, ни своей команды (commands)
+const OFF = ['favadd', 'fav'];
 
 // ----- музыка с NAS -----
 // Старые теги в cp1251 сервер показывает как «Àãàòà Êðèñòè» — вернуть русские буквы. Björk и Motörhead не трогать: там таких букв мало
@@ -103,8 +103,8 @@ ha-icon{--mdc-icon-size:18px;color:#c9cdd2;pointer-events:none}
 .hold::after{transform:scaleY(1);transition:transform ${HOLD_MS}ms linear}
 .spk.hold::after{transition-duration:${SPK_MS}ms}
 .src button,.vv>button{height:52px}
-.src .act,.vv .act,.sm .act{color:#ffc772;box-shadow:inset 0 0 0 1px #ffb648,0 0 9px rgba(255,170,50,.28)}
-.src .act ha-icon,.vv .act ha-icon,.sm .act ha-icon{color:#ffc772}
+.act{color:#ffc772;box-shadow:inset 0 0 0 1px #ffb648,0 0 9px rgba(255,170,50,.28)}
+.act ha-icon,.tr .act ha-icon{color:#ffc772}
 .tr button{font-size:10px}
 .tr ha-icon{--mdc-icon-size:24px;color:#fff}
 .ab{display:flex;gap:6px;margin-top:1px}
@@ -155,8 +155,6 @@ dialog .big .go{background:#ffb648;color:#1a1206}
 dialog .big .on{color:#ffc772;box-shadow:inset 0 0 0 2px #ffb648}
 .nt{padding:26px 16px;text-align:center;font-size:15px;color:#a9adb2}
 .im.lg{background-size:contain;background-color:#fff}
-.sm button{height:36px;font-size:10px}
-.sm ha-icon{--mdc-icon-size:15px}
 .foot{text-align:center;font-size:22px;font-weight:500;letter-spacing:.4px;margin-top:14px}
 @media (prefers-reduced-motion:reduce){button:active{transform:none}}
 `;
@@ -330,21 +328,20 @@ class ArcTVMusicCard extends HTMLElement {
     this._holdable(spk, () => this._hold(spk, SPK_MS, 'секунду', () => this._key('speaker')));
     const stp = this._btn(k('stop', 'mdi:stop', null, 'Стоп: удерживать полсекунды', 'stp'), null);
     this._holdable(stp, () => this._hold(stp, HOLD_MS, 'полсекунды', () => this._key('stop')));
+    const inf = this._btn(k('info', 'mdi:information-outline', 'Инфо', 'Экранчик: удерживать полсекунды', 'inf'), null);
+    this._holdable(inf, () => this._hold(inf, HOLD_MS, 'полсекунды', () => this._key('info')));
     card.append(this._row('c3 tr g', [k('prev', 'mdi:skip-previous', 'Канал −', 'Предыдущая запись или канал'), k('play', 'mdi:play-pause', null, 'Воспроизведение или пауза'), k('next', 'mdi:skip-next', 'Канал +', 'Следующая запись или канал'),
-      spk, stp, k('volab', null, 'Громкость\nA / B')]));
+      spk, stp, inf]));
     const rock = document.createElement('div'), cap = document.createElement('span');
     rock.className = 'rock'; cap.textContent = 'Громк.';
     rock.append(this._vol('volup', 'mdi:plus', 'Громче'), cap, this._vol('voldown', 'mdi:minus', 'Тише'));
     card.append(this._row('c3 vv g', [k('favadd', 'mdi:star-plus-outline', 'Добавить в\nизбранное'), k('tone', null, 'Бас /\nтембр'), rock, k('fav', 'mdi:star', 'Избранное'), k('mute', 'mdi:volume-mute', 'Без звука')]));
     card.append(this._row('c3 g', [
-      k('queue', 'mdi:format-list-numbered', 'Очередь'), k('up', 'mdi:menu-up', 'Частота +', 'Вверх, частота выше', 'ar'), k('option', null, 'Опции /\nпрограмма'),
+      k('shuffle', 'mdi:shuffle-variant', 'Случайно'), k('up', 'mdi:menu-up', 'Частота +', 'Вверх, частота выше', 'ar'), k('repeat', 'mdi:repeat', 'Повтор'),
       k('left', 'mdi:menu-left', null, 'Влево', 'ar'), k('enter', null, 'ENTER', null, 'ok'), k('right', 'mdi:menu-right', null, 'Вправо', 'ar'),
-      k('back', 'mdi:undo-variant', 'Назад'), k('down', 'mdi:menu-down', 'Частота −', 'Вниз, частота ниже', 'ar'), k('setup', 'mdi:cog', 'Настройки')]));
+      k('back', 'mdi:undo-variant', 'Назад'), k('down', 'mdi:menu-down', 'Частота −', 'Вниз, частота ниже', 'ar'), k('sleep', 'mdi:sleep', 'Сон')]));
     card.append(this._row('c3 dg g', [n('1', '. @ /'), n('2', 'ABC'), n('3', 'DEF'), n('4', 'GHI'), n('5', 'JKL'), n('6', 'MNO'), n('7', 'PQRS'), n('8', 'TUV'), n('9', 'WXYZ'),
       n('+10', 'a / A'), n('0', 'пробел'), k('clear', null, 'Стереть', null, 'txt')]));
-    const inf = this._btn(k('info', 'mdi:information-outline', 'Инфо', 'Экранчик: удерживать полсекунды', 'inf'), null);
-    this._holdable(inf, () => this._hold(inf, HOLD_MS, 'полсекунды', () => this._key('info')));
-    card.append(this._row('c4 sm g', [k('shuffle', 'mdi:shuffle-variant', 'Случайно'), k('repeat', 'mdi:repeat', 'Повтор'), k('sleep', 'mdi:sleep', 'Сон'), inf]));
     this._foot = document.createElement('div'); this._foot.className = 'foot';
     card.append(this._foot);
     root.append(st, card);

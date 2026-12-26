@@ -112,8 +112,8 @@
 
 ## Пульт для музыки — `arctv-music-card.js`
 
-Карточка `custom:arctv-music-card` 1.11.1: питание (включить и выключить — держать полсекунды), колонки A/B (держать секунду), источники, громкость, ⏮ ⏯ ⏹ ⏭, стрелки, цифры. Экранчик
-появляется, когда известно, что играет. Файл — `/config/www/arctv-music-card.js`, ресурс `/local/arctv-music-card.js?v=1.11.1`.
+Карточка `custom:arctv-music-card` 1.12.0: питание (включить и выключить — держать полсекунды), колонки A/B (держать секунду), источники, громкость, ⏮ ⏯ ⏹ ⏭, стрелки, цифры. Экранчик
+появляется, когда известно, что играет. Файл — `/config/www/arctv-music-card.js`, ресурс `/local/arctv-music-card.js?v=1.12.0`.
 
 ```json
 {
@@ -160,10 +160,10 @@ shell_command:
 - `dlna` и `library` — кнопка «Музыка»: плеер DLNA того же аппарата и разделы сервера музыки (id — из медиабраузера HA). Нужна интеграция ArcTV 1.6.4.
   Поиск — для MiniDLNA и других серверов с поиском. Без этих настроек кнопка серая.
 - `radio: true` — «Избранное» и «Добавить в избранное»: станции из Music Assistant (нужны `player` и интеграция ArcTV 1.6.5).
-- Кнопки без команды (volab, favadd, fav, queue, option, setup) — серые, пока для них нет строки в `commands`.
+- «Избранное» и «Добавить в избранное» без `radio` — серые, пока для них нет строки в `commands`.
 - `commands` — своя команда для кнопки: `"sleep": "SLP030"`; пустая строка — кнопка отключена. Начинается с `/` — полный адрес запроса,
   с `<` — XML через `app`, с `>` — telnet; список — каждое нажатие шлёт следующую.
-  Имена кнопок: eject, sleep, clock, speaker, volab, favadd, fav, tone, queue, option, up, down, left, right, enter, back, setup, n0–n9, plus10,
+  Имена кнопок: eject, sleep, clock, speaker, favadd, fav, tone, up, down, left, right, enter, back, n0–n9, plus10,
   clear, shuffle, repeat, dimmer, info, а также источники (radio, usb, server, tuner, analog, optical, cd, bluetooth) и prev, play, stop, next.
 - `sources` — другие имена источников: `"optical": ["Optical In 1"]`. Несколько имён — каждое нажатие выбирает следующее.
 - Второе устройство в `devices` — сверху появится переключатель.
