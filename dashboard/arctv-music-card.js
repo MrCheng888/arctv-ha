@@ -1,8 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.3.0, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.4.0, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
-// аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command).
+// аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
+// «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const HOLD_MS = 1000;
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
 const DIRECT = '/goform/formiPhoneAppDirect.xml?';
@@ -21,6 +22,11 @@ const COMMANDS = {
   eject: cd('other', 1), plus10: cd('tenkey', 10), clear: cd('tenkey', 11),
   dimmer: [3, 2, 1, 0, 4].map((v) => set('SetDimmer', v)), speaker: [1, 2, 3].map((v) => set('SetSpAB', v)),
 };
+COMMANDS.clock = '>CLK';
+COMMANDS.sleep = ['>SLP030', '>SLP060', '>SLP090', '>SLPOFF'];
+const SLEEP = ['Сон через 30 минут', 'Сон через час', 'Сон через полтора часа', 'Сон отключён'];
+// CD — свой набор команд: общие ⏮ ⏯ ⏹ ⏭ Home Assistant диск не слышит
+const DISC = { prev: '>BDSKIP -', next: '>BDSKIP +', stop: '>BDSTOP', shuffle: '>BDRANDOM', repeat: '>BDREPEAT' };
 for (let i = 0; i < 10; i++) COMMANDS['n' + i] = cd('tenkey', i);
 const SPK = { 1: 'A', 2: 'B', 3: 'A + B' };
 const PLAY = { prev: 'media_previous_track', play: 'media_play_pause', stop: 'media_stop', next: 'media_next_track' };
@@ -110,16 +116,17 @@ class ArcTVMusicCard extends HTMLElement {
     try {
       const [domain, service] = d.app.split('.'), n = this._n;
       const r = await this._hass.callWS({ type: 'call_service', domain, service, return_response: true, service_data: { page: 'AppCommand.xml',
-        body: ['GetVolumeLevel', 'GetMuteStatus', 'GetSpABStatus', 'GetDimmer'].map((x) => '<cmd id="1">' + x + '</cmd>').join('') } });
+        body: ['GetVolumeLevel', 'GetMuteStatus', 'GetSpABStatus', 'GetDimmer', 'GetToneControl', 'GetCDStatus'].map((x) => '<cmd id="1">' + x + '</cmd>').join('') } });
       const p = String((r && r.response && r.response.content) || '').split('</cmd>'), num = (x, t) => { const m = new RegExp('<' + t + '>\\s*(\\d+)').exec(x || ''); return m ? +m[1] : undefined; };
-      if (p.length === 5 && d === this._dev && n === this._n) {   // n — пока читали, ничего не нажимали
-        this._real = { vol: num(p[0], 'dispvalue'), mute: /<mute>\s*on/i.test(p[1]), spk: num(p[2], 'value'), dim: num(p[3], 'value') };
+      if (p.length === 7 && d === this._dev && n === this._n) {   // n — пока читали, ничего не нажимали
+        this._real = { vol: num(p[0], 'dispvalue'), mute: /<mute>\s*on/i.test(p[1]), spk: num(p[2], 'value'), dim: num(p[3], 'value'), bass: num(p[4], 'bassboost'),
+          disc: (/<playstatus>\s*(\w+)/.exec(p[5]) || [])[1] || '', track: num(p[5], 'trackno') };
         this._update();
       }
     } catch (e) { /* не ответил — оставить как было */ }
     this._reading = false;
   }
-  _changed(x) { this._n = (this._n || 0) + 1; Object.assign(this._real, x); this._update(); clearTimeout(this._readT); this._readT = setTimeout(() => this._read(), 800); }
+  _changed(x, ms = 800) { this._n = (this._n || 0) + 1; Object.assign(this._real, x); this._update(); clearTimeout(this._readT); this._readT = setTimeout(() => this._read(), ms); }
 
   get _dev() { return this._config.devices[this._cur]; }
   _state(id) { return id && this._hass ? this._hass.states[id] : undefined; }
@@ -239,12 +246,14 @@ class ArcTVMusicCard extends HTMLElement {
     const src = on ? ALIAS[a.source] || a.source || '' : '';
     if (on && !this._was) { this._was = true; this._read(); } else if (!on) { this._was = false; this._real = {}; }
     const lv = this._real.vol !== undefined ? this._real.vol : a.volume_level != null ? Math.round(a.volume_level * 100) : null, muted = on && this._muted(), spk = this._real.spk;
+    const R = this._real, disc = src === 'CD' && R.disc ? { PLAY: 'трек ' + R.track, PAUSE: 'пауза', STOP: 'стоп' }[R.disc] || '' : '';
     const vol = on && lv != null ? muted ? 'без звука' : 'громкость ' + lv : '';
     this.shadowRoot.querySelector('[data-key=mute]').classList.toggle('act', muted);
+    this.shadowRoot.querySelector('[data-key=tone]').classList.toggle('act', on && !!R.bass);   // усиление баса включено
     [1, 2].forEach((x) => this._spkAB[x - 1].classList.toggle('lit', spk === x || spk === 3));   // рабочие колонки светятся
     this._spkBtn.setAttribute('aria-label', 'Колонки' + (SPK[spk] ? ', включены ' + SPK[spk] : ' A / B'));
     this._info.className = this._msg ? 'err' : '';
-    this._info.textContent = this._msg || (!s || s.state === 'unavailable' ? 'нет связи' : on ? [src, vol].filter(Boolean).join(' · ') || 'включён' : 'выключен');
+    this._info.textContent = this._msg || (!s || s.state === 'unavailable' ? 'нет связи' : on ? [src, disc, vol].filter(Boolean).join(' · ') || 'включён' : 'выключен');
 
     const act = this._active(), p = this._state(act), pa = (p && p.attributes) || {}, show = this._busy(act) && !!pa.media_title;
     this._scr.hidden = !show;
@@ -278,6 +287,17 @@ class ArcTVMusicCard extends HTMLElement {
       this._send(set('SetSpAB', v), key); this._changed({ spk: v });
       return;
     }
+    if (a.source === 'CD' && d.telnet && !own && (DISC[key] || key === 'play')) {
+      if (key === 'play') { const go = R.disc !== 'PLAY'; this._send(go ? '>BDPLAY' : '>BDPAUSE', key); this._changed({ disc: go ? 'PLAY' : 'PAUSE' }, 2500); }
+      else { this._send(DISC[key], key); this._changed({}, 2500); }
+      return;
+    }
+    if (key === 'tone' && d.telnet) {
+      const v = R.bass ? 0 : 1;
+      this._send('>PSSDB ' + (v ? 'ON' : 'OFF'), key); this._changed({ bass: v }, 2500);
+      this._say(v ? 'Усиление баса включено' : 'Усиление баса выключено', 2500);
+      return;
+    }
     if (key === 'dimmer' && d.app && R.dim !== undefined) {
       const v = (R.dim + 4) % 5;
       this._send(set('SetDimmer', v), key); this._changed({ dim: v });
@@ -300,9 +320,13 @@ class ArcTVMusicCard extends HTMLElement {
 
   _send(cmd, key) {
     const d = this._dev;
-    if (Array.isArray(cmd)) { const at = this._at || (this._at = {}), i = d.media_player + key; at[i] = ((at[i] === undefined ? -1 : at[i]) + 1) % cmd.length; cmd = cmd[at[i]]; }
+    if (Array.isArray(cmd)) { const at = this._at || (this._at = {}), i = d.media_player + key; at[i] = ((at[i] === undefined ? -1 : at[i]) + 1) % cmd.length; cmd = cmd[at[i]]; if (key === 'sleep' && cmd[0] === '>') this._say(SLEEP[at[i]] || cmd.slice(1), 3000); }
     const x = String(cmd);
-    if (x[0] === '<') {
+    if (x[0] === '>') {
+      if (!d.telnet) { this._say('Для этой кнопки нужна служба telnet в настройке карточки'); return; }
+      const [dom, srv] = d.telnet.split('.');
+      this._call(dom, srv, { cmd: x.slice(1) });
+    } else if (x[0] === '<') {
       if (!d.app) { this._say('Для этой кнопки нужна служба app в настройке карточки'); return; }
       const [dom, srv] = d.app.split('.');
       this._call(dom, srv, { page: x.includes('<name>') ? 'AppCommand0300.xml' : 'AppCommand.xml', body: x });
