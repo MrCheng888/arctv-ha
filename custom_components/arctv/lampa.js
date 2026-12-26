@@ -1,5 +1,5 @@
 // ArcTV — плагин для Lampa (@VERSION@): поиск с телефона и голосом; что идёт, пауза, перемотка, серии — в Home Assistant;
-// окно звонка в дверь (фильм на паузу, потом дальше) и строка сообщений поверх фильма.
+// окно звонка в дверь и строка сообщений поверх фильма.
 // Ждёт команды от Home Assistant и сообщает ему состояние плеера. Кнопки пульта не трогает, кроме зелёной, красной и Return, пока на экране окно звонка.
 // Ставится в Lampa: Настройки → Расширения → Добавить плагин → @BASE@/arctv/lampa.js
 (function () {
@@ -105,7 +105,7 @@
     '#arctv-ntf.red,#arctv-ntf.yellow,#arctv-ntf.green,#arctv-ntf.blue{border-width:.28vh}' +
     '#arctv-ntf.red{border-color:#E24B4A;background:rgba(110,22,22,.85)}#arctv-ntf.yellow{border-color:#EFB027;background:rgba(100,68,8,.85)}' +
     '#arctv-ntf.green{border-color:#6CB33A;background:rgba(32,72,14,.85)}#arctv-ntf.blue{border-color:#3D8FE0;background:rgba(14,48,96,.85)}';
-  var ui = null, bell = { on: false, at: 0, paused: false, cur: 0, busy: false, cam: false }, notes = [], note = false;
+  var ui = null, bell = { on: false, at: 0, cur: 0, busy: false, cam: false }, notes = [], note = false;
 
   function layer() {
     if (ui) return ui;
@@ -119,21 +119,16 @@
     return ui;
   }
 
-  function video() { try { return Lampa.Player.opened() ? Lampa.PlayerVideo.video() : null; } catch (e) { return null; } }
-
-  // Звонок: фильм на паузу; закончился — дальше, если паузу ставили мы и её с тех пор не снимали
+  // Звонок: окно поверх, фильм не трогаем — надо, поставят на паузу сами (решено пользователем 26.12)
   function door(v) {
-    var u = layer(), p = video(), t = new Date((v.at || 0) * 1000), again = v.on && v.at !== bell.at;
+    var u = layer(), t = new Date((v.at || 0) * 1000), again = v.on && v.at !== bell.at;
     if (v.on && v.at === bell.hidden) return;   // скрыли кнопкой Return — до следующего звонка
     if (!v.on) {
       u.door.style.display = 'none';
       bell.on = false; bell.local = ''; unconfirm(); colors(false);
-      if (bell.paused && p && p.paused) Lampa.PlayerVideo.play();
-      bell.paused = false;
       u.img[0].style.visibility = u.img[1].style.visibility = 'hidden'; u.wait.style.display = '';
       return;
     }
-    if (again && p && !p.paused) { Lampa.PlayerVideo.pause(); bell.paused = p; bell.t = Date.now(); }
     bell.on = true; bell.at = v.at; bell.cam = v.cam;
     u.time.textContent = ('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2);
     u.cam.style.display = v.cam ? '' : 'none';
@@ -313,8 +308,6 @@
     if (document.hidden && poll) { try { poll.abort(); } catch (e) { /* уже закрыт */ } }
     report();
   });
-  // паузу после звонка сняли сами или включили другое — потом не трогать
-  setInterval(function () { if (bell.on) { var s = layer().dot.style; s.visibility = s.visibility === 'hidden' ? 'visible' : 'hidden'; } }, 700);
-  setInterval(function () { var p = bell.paused && video(); if (bell.paused && Date.now() - bell.t > 3000 && (p !== bell.paused || !p.paused)) bell.paused = false; report(); }, 1000);
+  setInterval(report, 1000);
   loop();
 })();

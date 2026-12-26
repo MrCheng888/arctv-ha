@@ -13,7 +13,7 @@
 (pause, play, seek, seekby, next, prev, stop — тем же долгим опросом); плеер в HA — lampa_player.py. Новый телевизор:
 плагин с тем же адресом; без ArcTV — выбрать его в «Настроить» (lampa_tvs). Комнаты в код не вписаны.
 
-1.5.0 (решено пользователем 26.12): поверх Lampa — окно звонка (фильм на паузу, после звонка — дальше; вид и кнопки как в
+1.5.0 (решено пользователем 26.12): поверх Lampa — окно звонка (фильм не останавливается — 1.5.1; вид и кнопки как в
 кинозале: зелёная дважды — открыть дверь, красная — сбросить вызов, Return — скрыть; POST /arctv/lampa/door → скрипты HA) и строка сообщений (без паузы). Звонок — вызов rest_command.arctv_doorbell из автоматизации «Домофон
 Entrance» (ring / dismiss / end), сообщения — notify ArcTV и служба notify.arctv. Кадр — /arctv/lampa/frame.jpg.
 
@@ -43,7 +43,7 @@ from .const import DOMAIN
 from .tvapps import OFF, app_ids, find_id, host_of, visible
 
 _LOGGER = logging.getLogger(__name__)
-VERSION = "1.2.0"          # версия плагина
+VERSION = "1.2.1"          # версия плагина
 KEY = DOMAIN + "_lampa"
 LIFE = 120                 # с, срок запроса
 ON_WAIT = 60               # с, ждём включения
