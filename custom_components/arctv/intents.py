@@ -812,7 +812,12 @@ def _split_query(hass: HomeAssistant, slots: dict, room: str | None) -> tuple[di
     """Комната в начале или в конце запроса — только с предлогом: «в спальне Кухня» — сериал «Кухня» в Спальне.
     Названная комната важнее комнаты колонки."""
     q = _clean_msg(slots.get("query"))
-    q = re.sub(r"\s+(на телевизоре|по телевизору|на тв)$", "", q, flags=re.I)
+    # 1.4.1: «найди фильм Мумия (в Лампе) в спальне» — без слова «Лампа» нужно «фильм», «мультфильм», «сериал» или
+    # «передача» (решено пользователем 26.12); «в Лампе» из названия убираем, где бы ни стояло — в начале или в конце
+    lamp = r"(?:в|на)\s+(?:лампе|лампу|лампа|lampa)"
+    q = re.sub(rf"^{lamp}\s+", "", q, flags=re.I)
+    tail = re.compile(rf"\s+(?:{lamp}|на телевизоре|по телевизору|на тв)$", re.I)
+    q = tail.sub("", q)
     words = sorted({w for ws in _rooms(hass).values() for w in ws}, key=len, reverse=True)
     alt = "|".join(re.escape(w) for w in words)
     if alt and not slots.get("named"):
@@ -822,7 +827,7 @@ def _split_query(hass: HomeAssistant, slots: dict, room: str | None) -> tuple[di
         else:
             m = re.match(rf"^(.+?)\s+(?:в|во|на)\s+({alt})$", q, flags=re.I)
             if m:
-                q, room = m.group(1), m.group(2)
+                q, room = tail.sub("", m.group(1)), m.group(2)
     m = re.match(r"^(?:фильм|кино|сериал|мультфильм|мультик|передачу)\s+(.+)$", q, flags=re.I)
     slots["query"] = _clean_msg(m.group(1) if m else q)
     slots.pop("named", None)
@@ -1107,6 +1112,9 @@ intents:
           - "[<please>] (найди|найти|ищи|поищи|отыщи) {arctv_query:query} (в|на) (лампе|лампа|lampa) (в|во|на) {room}"
           - "(в|во|на) {room} (найди|найти|ищи|поищи|отыщи) (в|на) (лампе|лампа|lampa) {arctv_query:query}"
           - "[<please>] (найди|найти|ищи|поищи|отыщи) (в|во|на) {room} (в|на) (лампе|лампа|lampa) {arctv_query:query}"
+          - "[<please>] (найди|найти|ищи|поищи|отыщи|поиск) [мне] <what> {arctv_query:query}"
+          - "(в|во|на) {room} (найди|найти|ищи|поищи|отыщи) [мне] <what> {arctv_query:query}"
+          - "[<please>] (найди|найти|ищи|поищи|отыщи) (в|во|на) {room} <what> {arctv_query:query}"
   ArcTVConfirm:
     data:
       - sentences:
@@ -1303,6 +1311,7 @@ expansion_rules:
   please: "(пожалуйста|будь добр|ну)"
   tv: "(телевизор|телевизоре|на телевизоре|телек|телеке|тв|арк тв|ark tv|фильм|сериал|кино|мультфильм|мультик|серию|передачу|передача)"
   film: "(фильм|сериал|кино|мультфильм|мультик|серию|серия|передачу|передача|программу)"
+  what: "(фильм|фильма|кино|кинофильм|мультфильм|мультфильма|мультик|сериал|сериала|мультсериал|передачу|передача|передачи)"
   filmg: "(фильма|сериала|кино|мультфильма|мультика|серии|передачи|программы)"
   ontv: "(на телевизоре|по телевизору|телевизора|на телеке|на тв)"
   onall: "{arctv_all:all}"
