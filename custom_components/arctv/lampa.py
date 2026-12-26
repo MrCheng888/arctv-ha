@@ -410,6 +410,7 @@ class LampaHub:
         if event == "ring":
             d.update(on=True, st="", at=int(time.time()))
             self._door_later(DOOR_SAFETY)
+            self._show_screens()
         elif event == "dismiss" and d["on"]:
             if d["st"] != "open":
                 d["st"] = "open" if reason == "open" else "hangup"
@@ -465,8 +466,16 @@ class LampaHub:
             self._frame = (time.monotonic(), img.content)
             return img.content
 
+    def _show_screens(self, dev: str | None = None) -> None:
+        """Звонок или сообщение (и в «Кинозале») — снять скринсейвер, иначе их не видно (1.6.6, решено пользователем 26.12)."""
+        from .saver import wake
+        for c, tv, _pw in self._all():
+            if dev is None or dev == tv["id"]:
+                self.hass.async_create_background_task(wake(self.hass, c, tv["id"], True), "arctv_saver")
+
     def message(self, text: str, color: str | None, dev: str | None) -> bool:
         """Строка внизу экрана там, где сейчас Lampa. True — хоть одному телевизору ушло."""
+        self._show_screens(dev)
         ok = False
         for tv_id, s in self.slots.items():
             if (dev is None or dev == tv_id) and self.connected(tv_id):

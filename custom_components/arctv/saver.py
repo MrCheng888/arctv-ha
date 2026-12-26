@@ -1,4 +1,4 @@
-"""ArcTV: снять системный скринсейвер Tizen перед тем, как открыть приложение или включить показ (1.6.6).
+"""ArcTV: снять системный скринсейвер перед тем, как открыть приложение или включить показ, и при звонке домофона или сообщении (1.6.6).
 
 Решено пользователем 26.12 (Спальня): скринсейвер лежит поверх всех приложений, и открытое по сети играет под ним; уходит от нажатия
 кнопки. Нажимаем стрелку вверх — и только там, где она точно ничего не включает: на экране «Кинозал» (меню или пауза) или Lampa (меню
@@ -36,12 +36,12 @@ def _quiet_for(hass: HomeAssistant, c: Any, tv: dict) -> float:
     return now - mark[1] if mark else 0
 
 
-async def wake(hass: HomeAssistant, c: Any, tv_id: str) -> bool:
-    """True — стрелку нажали."""
+async def wake(hass: HomeAssistant, c: Any, tv_id: str, any_tv: bool = False) -> bool:
+    """True — стрелку нажали. any_tv — и на Orsay (звонок, сообщение); перед командами там своё, entity._wake_saver."""
     tv = (c.tv(tv_id) if hasattr(c, "tv") else None) or {}
     pw = (getattr(c, "power", None) or {}).get(tv_id) or ""
     st = hass.states.get(pw) if pw else None
-    if not tv or not st or st.state in OFF or "orsay" in str(tv.get("ver") or "").lower():
+    if not tv or not st or st.state in OFF or (not any_tv and "orsay" in str(tv.get("ver") or "").lower()):
         return False
     remote = "remote." + pw.split(".", 1)[1]
     last = c.__dict__.setdefault("_saver_at", {})
