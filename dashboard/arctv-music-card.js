@@ -1,9 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.8.0, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.9.0, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.8.0';
+const VERSION = '1.9.0';
 const HOLD_MS = 500;    // питание — удержанием: и включить, и выключить
 const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
@@ -41,6 +41,28 @@ const NETS = ['Internet Radio', 'Music Server', 'Front USB', 'Rear USB', 'Favori
 for (let i = 0; i < 10; i++) COMMANDS['n' + i] = cd('tenkey', i);
 const SPK = { 1: 'A', 2: 'B', 3: 'A + B' };
 const PLAY = { prev: 'media_previous_track', play: 'media_play_pause', stop: 'media_stop', next: 'media_next_track' };
+// По сети таких команд у аппарата нет: кнопки серые, пока в настройке карточки (commands) не появится своя команда, например ИК
+const OFF = ['favadd', 'fav', 'queue', 'option', 'info', 'volab', 'setup'];
+
+// ----- музыка с NAS -----
+// Старые теги в cp1251 сервер показывает как «Àãàòà Êðèñòè» — вернуть русские буквы. Björk и Motörhead не трогать: там таких букв мало
+const fix = (t) => {
+  t = String(t || '');
+  const hi = (t.match(/[À-ÿ¨¸]/g) || []).length, all = (t.match(/[A-Za-zÀ-ÿ¨¸]/g) || []).length;
+  if (hi < 3 || hi / all < 0.5 || /[А-яЁё]/.test(t)) return t;
+  return t.replace(/[À-ÿ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x350)).replace(/¨/g, 'Ё').replace(/¸/g, 'ё').replace(/¹/g, '№');
+};
+// Поиск на сервере различает большие и малые русские буквы и не знает старых тегов — спросить все написания
+const words = (q) => {
+  q = q.replace(/["\\]/g, ' ').trim();
+  if (!/[А-яЁё]/.test(q)) return [q];
+  const v = [q, q.toLowerCase(), q[0].toUpperCase() + q.slice(1).toLowerCase(), q.toUpperCase()];
+  return [...new Set([...v, ...v.map((x) => [...x].map((c) => (c >= 'А' && c <= 'я' ? String.fromCharCode(c.charCodeAt(0) - 0x350) : c === 'ё' ? '¸' : c === 'Ё' ? '¨' : c)).join(''))])];
+};
+const FOUND = [['Исполнители', 'object.container.person'], ['Альбомы', 'object.container.album'], ['Песни', 'object.item.audioItem']];
+const PAGE = 100, SONGS = 1000;
+const songs = (n) => { const d = n % 10, h = n % 100; return n + (d === 1 && h !== 11 ? ' песня' : d > 1 && d < 5 && (h < 12 || h > 14) ? ' песни' : ' песен'); };
+
 const k = (key, icon, text, label, cls) => ({ key, icon, text, label, cls });
 const n = (d, sub) => ({ key: d === '+10' ? 'plus10' : 'n' + d, text: d, sub, label: 'Цифра ' + d });
 
@@ -78,8 +100,8 @@ ha-icon{--mdc-icon-size:18px;color:#c9cdd2;pointer-events:none}
 .hold::after{transform:scaleY(1);transition:transform ${HOLD_MS}ms linear}
 .spk.hold::after{transition-duration:${SPK_MS}ms}
 .src button,.vv>button{height:52px}
-.src .act,.vv .act{color:#ffc772;box-shadow:inset 0 0 0 1px #ffb648,0 0 9px rgba(255,170,50,.28)}
-.src .act ha-icon,.vv .act ha-icon{color:#ffc772}
+.src .act,.vv .act,.sm .act{color:#ffc772;box-shadow:inset 0 0 0 1px #ffb648,0 0 9px rgba(255,170,50,.28)}
+.src .act ha-icon,.vv .act ha-icon,.sm .act ha-icon{color:#ffc772}
 .tr button{font-size:10px}
 .tr ha-icon{--mdc-icon-size:24px;color:#ffc772}
 .ab{display:flex;gap:6px;margin-top:1px}
@@ -95,6 +117,39 @@ ha-icon{--mdc-icon-size:18px;color:#c9cdd2;pointer-events:none}
 .dg button{height:42px;font-size:19px;gap:0}
 .dg small{font-size:9px;font-weight:400;color:#a9adb2;letter-spacing:.6px}
 .dg .txt{font-size:13px}
+button:disabled{opacity:.34;cursor:default;filter:none;transform:none}
+dialog{box-sizing:border-box;width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:none;margin:0;padding:0;border:0;color:#f2f2f2;background:#17181b}
+dialog[open]{display:flex;flex-direction:column}
+@media (min-width:700px){dialog{width:480px;height:86vh;margin:auto;border-radius:18px;border:1px solid #3b3e42}}
+dialog::backdrop{background:rgba(0,0,0,.65)}
+dialog button{background:none;border:0;box-shadow:none;height:auto;border-radius:10px}
+.hd{display:flex;align-items:center;gap:4px;padding:calc(8px + env(safe-area-inset-top)) 8px 8px}
+.hd button{width:46px;height:46px;flex:none}
+.hd ha-icon{--mdc-icon-size:26px;color:#fff}
+.hd b{flex:1;min-width:0;font-size:19px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fd{display:flex;align-items:center;gap:8px;margin:0 14px 10px;padding:0 12px;height:46px;border-radius:12px;background:#2a2d31;flex:none}
+.fd input{flex:1;min-width:0;font:inherit;font-size:16px;color:#fff;background:none;border:0;outline:0;user-select:text;-webkit-user-select:text}
+.fd input::placeholder{color:#a9adb2}
+.fd:focus-within{box-shadow:0 0 0 2px #ffb648}
+.ls{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:0 8px calc(16px + env(safe-area-inset-bottom))}
+.ls h3{margin:14px 8px 6px;font-size:14px;font-weight:500;color:#ffc772}
+.it{display:flex;align-items:center;gap:2px}
+dialog .it>button{flex-direction:row;justify-content:flex-start;gap:13px;flex:1;min-width:0;min-height:64px;padding:6px 8px;text-align:left;font-weight:400}
+dialog .it .pl{flex:none;width:52px;justify-content:center;padding:0}
+.it .pl ha-icon{--mdc-icon-size:28px;color:#ffc772}
+.it .im{width:50px;height:50px;flex:none;border-radius:7px;background:#2a2d31 center/cover no-repeat;display:flex;align-items:center;justify-content:center;font-size:15px;color:#a9adb2}
+.it .im ha-icon{--mdc-icon-size:25px}
+.it .tx{min-width:0;font-size:16px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;overflow-wrap:anywhere}
+.now .tx,.now .im{color:#ffc772}
+.big{display:flex;gap:14px;align-items:center;padding:4px 8px 14px}
+.big .im{width:124px;height:124px;flex:none;border-radius:12px;background:#2a2d31 center/cover no-repeat;display:flex;align-items:center;justify-content:center}
+.big .im ha-icon{--mdc-icon-size:52px}
+.big div+div{flex:1;min-width:0;display:flex;flex-direction:column;gap:9px}
+.big p{margin:0;font-size:13px;color:#a9adb2}
+dialog .big button{flex-direction:row;gap:8px;height:46px;font-size:15px;background:#3a3d42}
+dialog .big .go{background:#ffb648;color:#1a1206}
+.big ha-icon{color:inherit}
+.nt{padding:26px 16px;text-align:center;font-size:15px;color:#a9adb2}
 .sm button{height:36px;font-size:10px}
 .sm ha-icon{--mdc-icon-size:15px}
 .foot{text-align:center;font-size:22px;font-weight:500;letter-spacing:.4px;margin-top:14px}
@@ -113,11 +168,11 @@ class ArcTVMusicCard extends HTMLElement {
     this._build();
   }
 
-  set hass(hass) { this._hass = hass; this._update(); }
+  set hass(hass) { this._hass = hass; this._follow(); this._update(); }
   getCardSize() { return 18; }
   getGridOptions() { return { columns: 12, min_columns: 6 }; }
-  connectedCallback() { clearInterval(this._tick); this._tick = setInterval(() => this._read(), 30000); }
-  disconnectedCallback() { this._holdEnd(true); this._volEnd(); clearInterval(this._tick); }
+  connectedCallback() { this._follow(); clearInterval(this._tick); this._tick = setInterval(() => this._read(), 30000); }
+  disconnectedCallback() { this._holdEnd(true); this._volEnd(); clearInterval(this._tick); this._unfollow(); if (this._dlg) this._dlg.close(); }
 
   // Громкость, «без звука», колонки, яркость — у самого аппарата: HA у этой модели их не обновляет.
   // При открытии, включении, через 0,8 с после нажатия и раз в 30 с
@@ -154,7 +209,26 @@ class ArcTVMusicCard extends HTMLElement {
   get _dev() { return this._config.devices[this._cur]; }
   _state(id) { return id && this._hass ? this._hass.states[id] : undefined; }
   _busy(id) { const s = this._state(id); return !!s && ['playing', 'paused', 'buffering'].includes(s.state); }
-  _isOn() { const s = this._state(this._dev.media_player); return !!s && !DEAD.includes(s.state); }
+  _isOn() { const s = this._state(this._dev.media_player); return (!!s && !DEAD.includes(s.state)) || this._list(); }   // музыку с NAS аппарат начинает раньше, чем HA заметит включение
+  _list() { return !!this._q && this._q.on && this._busy(this._dev.dlna); }   // играет список с NAS
+
+  // Список песен держит интеграция ArcTV — следить за ним
+  _follow() {
+    const id = this._dev && this._dev.dlna, c = this._hass && this._hass.connection;
+    if (!c || !this.isConnected || (this._fid || '') === (id || '')) return;
+    this._unfollow();
+    if (!id) return;
+    this._fid = id;
+    const sub = c.subscribeMessage((q) => { if (this._fid === id) { this._q = q; this._update(); this._mark(); } }, { type: 'arctv/music/subscribe', media_player: id });
+    this._fun = sub;
+    sub.catch(() => { if (this._fun === sub) { this._fun = null; clearTimeout(this._fw); this._fw = setTimeout(() => { if (this._fid === id && !this._fun) { this._fid = ''; this._follow(); } }, 15000); } });   // интеграция ещё не готова
+  }
+  _unfollow() { const f = this._fun; this._fun = null; this._fid = ''; this._q = null; if (f) f.then((off) => off()).catch(() => {}); }
+  async _ws(cmd, v) {
+    this._haptic('light');
+    try { const r = await this._hass.callWS(Object.assign({ type: 'arctv/music/cmd', media_player: this._dev.dlna, cmd }, v === undefined ? {} : { v })); if (!r.ok && cmd === 'next') this._say('Это последняя песня'); }
+    catch (e) { this._say('Не получилось: ' + ((e && e.message) || 'ошибка')); }
+  }
 
   _btn({ key, icon, text, sub, label, cls }, onClick) {
     const b = document.createElement('button');
@@ -221,8 +295,8 @@ class ArcTVMusicCard extends HTMLElement {
     card.append(this._row('c4', [k('eject', 'mdi:eject', 'Лоток'), k('clock', 'mdi:clock-outline', 'Часы'), k('dimmer', 'mdi:brightness-6', 'Яркость'), pw]));
 
     card.append(this._row('c3 src g', [k('radio', 'mdi:web', 'Интернет-\nрадио'), k('usb', 'mdi:usb', 'USB'), k('server', 'mdi:server-network', 'Музыкальные\nсерверы'),
-      k('tuner', 'mdi:radio-tower', 'Тюнер'), k('analog', 'mdi:audio-input-rca', 'Аналоговый\nвход'), k('optical', 'mdi:toslink', 'Оптический\nвход')]));
-    card.append(this._row('c2 src', [k('cd', 'mdi:disc', 'CD'), k('bluetooth', 'mdi:bluetooth', 'Bluetooth')]));
+      k('tuner', 'mdi:radio-tower', 'Тюнер'), k('analog', 'mdi:audio-input-rca', 'Аналоговый\nвход'), this._btn(k('music', 'mdi:playlist-music', 'Музыка'), () => this._open())]));
+    card.append(this._row('c3 src', [k('cd', 'mdi:disc', 'CD'), k('bluetooth', 'mdi:bluetooth', 'Bluetooth'), k('optical', 'mdi:toslink', 'Оптический\nвход')]));
     const spk = this._btn(k('speaker', null, 'Колонки\nA / B', 'Колонки: удерживать секунду', 'spk'), null);
     this._holdable(spk, () => this._hold(spk, SPK_MS, 'секунду', () => this._key('speaker')));
     card.append(this._row('c3 tr g', [k('prev', 'mdi:skip-previous', 'Канал −', 'Предыдущая запись или канал'), k('play', 'mdi:play-pause', null, 'Воспроизведение или пауза'), k('next', 'mdi:skip-next', 'Канал +', 'Следующая запись или канал'),
@@ -232,7 +306,7 @@ class ArcTVMusicCard extends HTMLElement {
     rock.append(this._vol('volup', 'mdi:plus', 'Громче'), cap, this._vol('voldown', 'mdi:minus', 'Тише'));
     card.append(this._row('c3 vv g', [k('favadd', 'mdi:star-plus-outline', 'Добавить в\nизбранное'), k('tone', null, 'Бас /\nтембр'), rock, k('fav', 'mdi:star', 'Избранное'), k('mute', 'mdi:volume-mute', 'Без звука')]));
     card.append(this._row('c3 g', [
-      k('queue', 'mdi:playlist-music', 'Очередь'), k('up', 'mdi:menu-up', 'Частота +', 'Вверх, частота выше', 'ar'), k('option', null, 'Опции /\nпрограмма'),
+      k('queue', 'mdi:format-list-numbered', 'Очередь'), k('up', 'mdi:menu-up', 'Частота +', 'Вверх, частота выше', 'ar'), k('option', null, 'Опции /\nпрограмма'),
       k('left', 'mdi:menu-left', null, 'Влево', 'ar'), k('enter', null, 'ENTER', null, 'ok'), k('right', 'mdi:menu-right', null, 'Вправо', 'ar'),
       k('back', 'mdi:undo-variant', 'Назад'), k('down', 'mdi:menu-down', 'Частота −', 'Вниз, частота ниже', 'ar'), k('setup', 'mdi:cog', 'Настройки')]));
     card.append(this._row('c3 dg g', [n('1', '. @ /'), n('2', 'ABC'), n('3', 'DEF'), n('4', 'GHI'), n('5', 'JKL'), n('6', 'MNO'), n('7', 'PQRS'), n('8', 'TUV'), n('9', 'WXYZ'),
@@ -250,13 +324,13 @@ class ArcTVMusicCard extends HTMLElement {
 
   _select(i) {
     this._holdEnd(true); this._volEnd();
-    this._cur = i; this._msg = null; this._real = {}; this._was = false;
+    this._cur = i; this._msg = null; this._real = {}; this._was = false; this._follow();
     try { localStorage.setItem('arctv-music-device', this._dev.media_player); } catch (e) { /* хранилище недоступно */ }
     this._update();
   }
 
   // Что показывать и чем управлять: музыка из HA (player), если она идёт, иначе сам аппарат
-  _active() { return this._busy(this._dev.player) ? this._dev.player : this._dev.media_player; }
+  _active() { return this._list() ? this._dev.dlna : this._busy(this._dev.player) ? this._dev.player : this._dev.media_player; }
 
   _update() {
     if (!this._config || !this._name) return;
@@ -276,12 +350,12 @@ class ArcTVMusicCard extends HTMLElement {
     this._info.className = this._msg ? 'err' : '';
     this._info.textContent = this._msg || (!s || s.state === 'unavailable' ? 'нет связи' : on ? [TITLES[src] || src, disc, vol].filter(Boolean).join(' · ') || 'включён' : 'выключен');
 
-    const act = this._active(), p = this._state(act), pa = (p && p.attributes) || {}, mine = act !== d.player && NETS.includes(src) && ['play', 'pause'].includes(R.net) && !!R.title, show = mine || (this._busy(act) && !!pa.media_title && (act === d.player || !d.app));
+    const act = this._active(), p = this._state(act), pa = (p && p.attributes) || {}, nas = this._list(), Q = this._q || {}, mine = !nas && act !== d.player && NETS.includes(src) && ['play', 'pause'].includes(R.net) && !!R.title, show = mine || (this._busy(act) && !!pa.media_title && (nas || act === d.player || !d.app));
     this._scr.hidden = !show;
     if (show) {
       const m = mine ? { t: R.title, a: R.artist, who: R.album || TITLES[src] || src, paused: R.net === 'pause' } : null;
-      const who = act === d.player ? (pa.media_album_name || '').trim() || 'Музыка из HA' : TITLES[src] || src;
-      (m ? [m.who + (m.paused ? ' · пауза' : ''), m.t, m.a] : [who + (p.state === 'paused' ? ' · пауза' : ''), pa.media_title, pa.media_artist || '']).forEach((t, i) => { this._lines[i].textContent = t; });
+      const who = nas ? 'Песня ' + Q.n + ' из ' + Q.count + (Q.repeat === 'one' ? ' · повтор' : '') : act === d.player ? (pa.media_album_name || '').trim() || 'Музыка из HA' : TITLES[src] || src;
+      (m ? [m.who + (m.paused ? ' · пауза' : ''), m.t, m.a] : [who + (p.state === 'paused' ? ' · пауза' : ''), fix(nas ? Q.title || pa.media_title : pa.media_title), fix(pa.media_artist)]).forEach((t, i) => { this._lines[i].textContent = t; });
       const pic = m ? '' : pa.entity_picture_local || pa.entity_picture || '';
       if (pic !== this._pic) {
         this._pic = pic;
@@ -290,6 +364,9 @@ class ArcTVMusicCard extends HTMLElement {
         if (!pic) { const i = document.createElement('ha-icon'); i.setAttribute('icon', 'mdi:music-note'); this._cover.append(i); }
       }
     }
+    OFF.forEach((x) => { this.shadowRoot.querySelector('[data-key=' + x + ']').disabled = !(d.commands && d.commands[x]); });
+    this.shadowRoot.querySelector('[data-key=music]').disabled = !(d.dlna && d.library);
+    ['shuffle', 'repeat'].forEach((x) => this.shadowRoot.querySelector('[data-key=' + x + ']').classList.toggle('act', nas && !!Q[x] && Q[x] !== 'off'));
     Object.keys(SOURCES).forEach((x) => this.shadowRoot.querySelector('[data-key=' + x + ']').classList.toggle('act', !!src && this._sources(x).includes(src)));
     this._power.classList.toggle('on', on);
     this._power.setAttribute('aria-label', (on ? 'Выключить' : 'Включить') + ': удерживать полсекунды');
@@ -300,10 +377,14 @@ class ArcTVMusicCard extends HTMLElement {
   _sources(key) { const x = (this._dev.sources || {})[key]; return x ? [].concat(x) : SOURCES[key]; }
 
   _key(key) {
-    const d = this._dev, id = d.media_player, s = this._state(id), a = (s && s.attributes) || {}, own = this._busy(d.player);
+    const d = this._dev, id = d.media_player, s = this._state(id), a = (s && s.attributes) || {}, own = this._busy(d.player) && !this._list();
     const cmd = d.commands && key in d.commands ? d.commands[key] : undefined;   // настройка важнее встроенного
     if (!this._isOn() && !(own && PLAY[key])) { this._say((d.label || d.name) + ' выключен'); return; }
     if (cmd) { this._send(cmd, key); return; }
+    if (this._list()) {   // музыка с NAS: листать — по списку
+      if (['next', 'prev', 'stop', 'shuffle', 'repeat'].includes(key)) { this._ws(key); return; }
+      if (key === 'play') { this._call('media_player', 'media_play_pause', { entity_id: d.dlna }); return; }
+    }
     const R = this._real;
     if (key === 'speaker' && d.app) {   // A → B → A + B
       const v = SPK[R.spk] ? R.spk % 3 + 1 : 1;
@@ -401,6 +482,163 @@ class ArcTVMusicCard extends HTMLElement {
     this._haptic('light');
     try { await this._hass.callService(domain, service, data); } catch (e) { this._say('Не получилось: ' + ((e && e.message) || 'ошибка')); }
   }
+
+  // ----- экран «Музыка» -----
+  _open() {
+    if (!this._dlg) {
+      const D = this._dlg = document.createElement('dialog'), hd = document.createElement('div'), fd = document.createElement('label');
+      hd.className = 'hd'; fd.className = 'fd';
+      this._bk = this._btn({ icon: 'mdi:arrow-left', label: 'Назад' }, () => this._back());
+      this._hdT = document.createElement('b');
+      hd.append(this._bk, this._hdT, this._btn({ icon: 'mdi:close', label: 'Закрыть' }, () => D.close()));
+      const i = document.createElement('ha-icon'); i.setAttribute('icon', 'mdi:magnify');
+      const f = this._fi = document.createElement('input'); f.type = 'search'; f.enterKeyHint = 'search'; f.autocomplete = 'off';
+      f.addEventListener('input', () => { clearTimeout(this._fT); this._fT = setTimeout(() => this._typed(), 500); });
+      f.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { clearTimeout(this._fT); this._typed(); f.blur(); } });
+      fd.append(i, f);
+      this._ls = document.createElement('div'); this._ls.className = 'ls';
+      D.append(hd, fd, this._ls);
+      D.addEventListener('cancel', (e) => { if (this._path.length > 1) { e.preventDefault(); this._back(); } });   // «назад» телефона — на уровень выше
+      D.addEventListener('click', (e) => { if (e.target === D) D.close(); });
+      this.shadowRoot.append(D);
+    }
+    if (!this._path || this._pdev !== this._dev) { this._pdev = this._dev; this._path = [{ title: 'Музыка' }]; }
+    this._dlg.showModal();
+    if (!this._ls.childElementCount || this._path.length === 1) this._show();
+  }
+  _back() { if (this._path.length < 2) { this._dlg.close(); return; } this._path.pop(); this._show(); }
+  _into(x) { this._path[this._path.length - 1].top = this._ls.scrollTop; this._path.push({ title: fix(x.title), id: x.media_content_id, img: x.thumbnail }); this._show(); }
+
+  async _dir(id) {   // содержимое папки; что уже смотрели — помним до закрытия страницы
+    const m = this._seen || (this._seen = new Map());
+    if (!m.has(id)) {
+      const r = await this._hass.callWS({ type: 'media_source/browse_media', media_content_id: id });
+      m.set(id, (r.children || []).filter((x) => !/^[#@.](?:recycle|eadir|$)/i.test(x.title)));
+      if (m.size > 60) m.delete(m.keys().next().value);
+    }
+    return m.get(id);
+  }
+
+  _note(t) { const p = document.createElement('div'); p.className = 'nt'; p.setAttribute('role', 'status'); p.textContent = t; this._ls.replaceChildren(p); }
+  _typed() {
+    const p = this._path[this._path.length - 1], q = this._fi.value.trim();
+    if (q === (p.q || '')) return;
+    p.q = q; p.top = 0; this._show(true);
+  }
+
+  async _show(typed) {
+    const p = this._path[this._path.length - 1], root = this._path.length === 1, run = this._run = (this._run || 0) + 1, lib = this._dev.library;
+    this._hdT.textContent = p.title;
+    this._bk.style.visibility = root ? 'hidden' : '';
+    if (!typed) this._fi.value = p.q || '';
+    this._fi.placeholder = root ? 'Исполнитель, альбом или песня' : 'Найти в списке';
+    this._ls.scrollTop = 0;
+    try {
+      if (root && !p.q) {
+        this._ls.replaceChildren(...lib.sections.map((x) => this._item({ title: x.name, media_content_id: x.id, can_expand: true, icon: x.icon })));
+        return;
+      }
+      const wait = setTimeout(() => { if (run === this._run) this._note(root ? 'Ищу…' : 'Открываю…'); }, 250);
+      if (root) {
+        const w = words(p.q).map((x) => 'dc:title contains "' + x + '"').join(' or ');
+        let got;
+        try { got = await Promise.all(FOUND.map(([, c]) => this._dir(lib.search + '?upnp:class derivedfrom "' + c + '" and (' + w + ')'))); } finally { clearTimeout(wait); }
+        if (run !== this._run) return;
+        this._ls.replaceChildren();
+        got.forEach((l, i) => { if (l.length) { const h = document.createElement('h3'); h.textContent = FOUND[i][0]; this._ls.append(h); this._fill(l.slice(0, i === 2 ? 300 : 40)); } });
+        if (!this._ls.childElementCount) this._note('Ничего не нашлось');
+      } else {
+        let l;
+        try { l = await this._dir(p.id); } finally { clearTimeout(wait); }
+        if (run !== this._run) return;
+        this._ls.replaceChildren();
+        const q = (p.q || '').toLowerCase(), v = q ? l.filter((x) => fix(x.title).toLowerCase().includes(q)) : l;
+        if (!q && p.play !== false && l.length && (l.some((x) => x.can_play) || (this._path.length > 2 && l.length <= 60))) this._ls.append(this._big(p, l));
+        if (v.length) this._fill(v); else this._note(q ? 'Ничего не нашлось' : 'Здесь пусто');
+      }
+      this._mark();
+      if (p.top) this._ls.scrollTop = p.top;
+    } catch (e) { if (run === this._run) this._note('Сервер музыки не отвечает: ' + ((e && e.message) || 'ошибка')); }
+  }
+
+  // Длинный список — частями, пока листают
+  _fill(l) {
+    let at = 0;
+    const p = this._path[this._path.length - 1], end = document.createElement('div'), tracks = l.filter((x) => x.can_play && !x.can_expand);
+    this._ls.append(end);
+    const more = () => { const f = document.createDocumentFragment(); l.slice(at, at + PAGE).forEach((x, i) => f.append(this._item(x, tracks, at + i))); at += PAGE; end.before(f); if (at >= l.length) { end.remove(); io.disconnect(); } this._mark(); };
+    const io = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) more(); }, { root: this._ls, rootMargin: '900px' });
+    io.observe(end);
+    more();
+    while (at < l.length && p.top && this._ls.scrollHeight < p.top + this._ls.clientHeight) more();
+  }
+
+  _item(x, tracks, i) {
+    const d = document.createElement('div'), im = document.createElement('span'), tx = document.createElement('span'), dir = !!x.can_expand;
+    d.className = 'it'; im.className = 'im'; tx.className = 'tx';
+    d.dataset.id = x.media_content_id;
+    tx.textContent = fix(x.title);
+    this._art(im, x.thumbnail, x.icon || (dir ? 'mdi:folder-music' : 'mdi:music-note'));
+    const b = this._btn({}, () => { if (dir) this._into(x); else this._play(tracks, tracks.indexOf(x)); });
+    b.append(im, tx);
+    d.append(b);
+    return d;
+  }
+
+  _big(p, l) {
+    const d = document.createElement('div'), im = document.createElement('div'), r = document.createElement('div'), t = l.filter((x) => x.can_play && !x.can_expand);
+    d.className = 'big'; im.className = 'im';
+    this._art(im, p.img || (t[0] && t[0].thumbnail), 'mdi:album');
+    const go = this._btn({ icon: 'mdi:play', text: 'Включить всё', cls: 'go' }, () => this._all(p, false)), sh = this._btn({ icon: 'mdi:shuffle-variant', text: 'Вперемешку' }, () => this._all(p, true));
+    if (t.length) { const n = document.createElement('p'); n.textContent = songs(t.length); r.append(n); }
+    r.append(go, sh);
+    d.append(im, r);
+    return d;
+  }
+
+  // Обложки отдаёт HA (снаружи дома NAS не видно), грузим только видимые
+  _art(el, url, icon) {
+    const i = document.createElement('ha-icon'); i.setAttribute('icon', icon); el.append(i);
+    if (!url) return;
+    const m = this._arts || (this._arts = new Map());
+    const put = (b) => { if (b) { el.textContent = ''; el.style.backgroundImage = 'url("' + b + '")'; } };
+    const load = () => {
+      if (!m.has(url)) m.set(url, this._hass.fetchWithAuth('/api/arctv/art?u=' + encodeURIComponent(url)).then((r) => (r.ok ? r.blob() : null)).then((b) => b && URL.createObjectURL(b)).catch(() => { m.delete(url); return null; }));
+      m.get(url).then(put);
+    };
+    if (!this._io) this._io = new IntersectionObserver((e) => e.forEach((x) => { if (x.isIntersecting) { this._io.unobserve(x.target); x.target._load(); } }), { root: this._ls, rootMargin: '300px' });
+    el._load = load;
+    this._io.observe(el);
+  }
+
+  // Все песни папки, вместе с вложенными (исполнитель → альбомы), не больше 1000
+  async _all(p, shuffle) {
+    const out = [], run = this._run;
+    const walk = async (id, deep) => {
+      const l = await this._dir(id);
+      for (const x of l) {
+        if (out.length >= SONGS) return;
+        if (x.can_expand) { if (deep) await walk(x.media_content_id, deep - 1); } else if (x.can_play) out.push(x);
+      }
+    };
+    this._hdT.textContent = 'Собираю песни…';
+    try { await walk(p.id, 3); } catch (e) { this._say('Не получилось: ' + ((e && e.message) || 'ошибка')); }
+    if (run === this._run) this._hdT.textContent = p.title;
+    if (out.length) this._play(out, shuffle ? Math.floor(Math.random() * out.length) : 0, shuffle);
+  }
+
+  async _play(l, i, shuffle = false) {
+    const from = Math.max(0, Math.min(i - SONGS / 2, l.length - SONGS)), part = l.slice(from, from + SONGS);
+    this._haptic('success');
+    this._hdT.textContent = 'Включаю…';
+    try {
+      await this._hass.callWS({ type: 'arctv/music/play', media_player: this._dev.dlna, index: i - from, shuffle,
+        items: part.map((x) => ({ id: x.media_content_id, type: x.media_content_type, title: x.title })) });
+      this._changed({ src: 'Music Server', title: '' }, 4000);
+    } catch (e) { this._note('Не получилось: ' + ((e && e.message) || 'ошибка')); }
+    setTimeout(() => { this._hdT.textContent = this._path[this._path.length - 1].title; }, 900);
+  }
+  _mark() { if (this._ls) this._ls.querySelectorAll('.it').forEach((x) => x.classList.toggle('now', !!this._q && this._q.on && x.dataset.id === this._q.id)); }
 
   _haptic(type) { this.dispatchEvent(new CustomEvent('haptic', { detail: type, bubbles: true, composed: true })); }
 

@@ -112,8 +112,8 @@
 
 ## Пульт для музыки — `arctv-music-card.js`
 
-Карточка `custom:arctv-music-card` 1.8.0: питание (включить и выключить — держать полсекунды), колонки A/B (держать секунду), источники, громкость, ⏮ ⏯ ⏹ ⏭, стрелки, цифры. Экранчик
-появляется, когда известно, что играет. Файл — `/config/www/arctv-music-card.js`, ресурс `/local/arctv-music-card.js?v=1.8.0`.
+Карточка `custom:arctv-music-card` 1.9.0: питание (включить и выключить — держать полсекунды), колонки A/B (держать секунду), источники, громкость, ⏮ ⏯ ⏹ ⏭, стрелки, цифры. Экранчик
+появляется, когда известно, что играет. Файл — `/config/www/arctv-music-card.js`, ресурс `/local/arctv-music-card.js?v=1.9.0`.
 
 ```json
 {
@@ -126,6 +126,11 @@
    "player": "media_player.marantz_m_cr611_3",
    "app": "rest_command.marantz_command",
    "telnet": "shell_command.marantz_telnet",
+   "dlna": "media_player.marantz_m_cr611_2",
+   "library": {
+    "search": "media-source://dlna_dms/homeserver/",
+    "sections": [{"name": "Папки", "icon": "mdi:folder-music", "id": "media-source://dlna_dms/homeserver/:64$0"}]
+   },
    "commands": {}
   }
  ]
@@ -152,6 +157,9 @@ shell_command:
   marantz_telnet: "python3 /config/includes/scripts/marantz_telnet.py АДРЕС_MARANTZ {{ cmd }}"
 ```
 
+- `dlna` и `library` — кнопка «Музыка»: плеер DLNA того же аппарата и разделы сервера музыки (id — из медиабраузера HA). Нужна интеграция ArcTV 1.6.0.
+  Поиск — для MiniDLNA и других серверов с поиском. Без этих настроек кнопка серая.
+- Кнопки без команды (volab, favadd, fav, queue, option, info, setup) — серые, пока для них нет строки в `commands`.
 - `commands` — своя команда для кнопки: `"sleep": "SLP030"`; пустая строка — кнопка отключена. Начинается с `/` — полный адрес запроса,
   с `<` — XML через `app`, с `>` — telnet; список — каждое нажатие шлёт следующую.
   Имена кнопок: eject, sleep, clock, speaker, volab, favadd, fav, tone, queue, option, up, down, left, right, enter, back, setup, n0–n9, plus10,
