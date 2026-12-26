@@ -3,7 +3,7 @@
 var Srv = {
   on: false,          // сервер ответил в этом запуске
   url: '',
-  VERSION: '1.3.1',
+  VERSION: '1.8.0',
   dev: '', model: ''
 };
 

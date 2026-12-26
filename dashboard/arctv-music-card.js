@@ -1,9 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.13.0, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.14.0, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.13.0';
+const VERSION = '1.14.0';
 const HOLD_MS = 500;    // питание (и включить, и выключить) «Стоп» и «Инфо» — удержанием
 const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
@@ -15,7 +15,7 @@ const SOURCES = {
 };
 // Источник называет сам аппарат (GetSourceStatus) или HA — по-разному; слева их имена, справа наше
 const NAMES = {
-  'Media Server': 'Music Server', USB: 'Front USB', FRONTUSB: 'Front USB', USB2: 'Rear USB', REARUSB: 'Rear USB', TUNER: 'Tuner', ANALOGIN: 'Analog In',
+  'Media Server': 'Music Server', USB: 'Front USB', FRONTUSB: 'Front USB', USB2: 'Rear USB', REARUSB: 'Rear USB', 'USB/iPod': 'Front USB', TUNER: 'Tuner', ANALOGIN: 'Analog In',
   DIGITALIN1: 'Optical In 1', DIGITALIN2: 'Optical In 2', BLUETOOTH: 'Bluetooth', SpotifyConnect: 'Spotify',
 };
 const TITLES = {
@@ -37,6 +37,8 @@ const SLEEP = ['Сон через 30 минут', 'Сон через час', '�
 const DISC = { prev: '>BDSKIP -', next: '>BDSKIP +', stop: '>BDSTOP', shuffle: '>BDRANDOM', repeat: '>BDREPEAT' };
 // Музыка по сети и USB: ⏮ ⏭ через HA аппарат пропускает
 const NETP = { prev: '>NS9E', next: '>NS9D', stop: '>NS9C' };
+// «Случайно» и «Повтор» на сервере и USB: выключить, песня, всё (проверено на сервере 26.12)
+const REPS = { OFF: ['>NS9J', 'Повтор выключен'], ONE: ['>NS9H', 'Повтор песни'], ALL: ['>NS9I', 'Повтор всего'] };
 const NETS = ['Internet Radio', 'Music Server', 'Front USB', 'Rear USB', 'Favorites'];
 for (let i = 0; i < 10; i++) COMMANDS['n' + i] = cd('tenkey', i);
 const SPK = { 1: 'A', 2: 'B', 3: 'A + B' };
@@ -216,6 +218,7 @@ class ArcTVMusicCard extends HTMLElement {
         const one = (x, re) => { const m = re.exec(x); if (!m) return ''; const t = document.createElement('textarea'); t.innerHTML = m[1].replace(/&amp;/g, '&'); return t.value.trim(); };
         const name = one(q[0], /<source>([^<]*)/), net = (id) => one(q[2], new RegExp('id="' + id + '"[^>]*>([^<]*)'));
         Object.assign(this._real, { src: NAMES[name] || name, disc: one(q[1], /<playstatus>\s*(\w+)/), track: num(q[1], 'trackno'),
+          cdRep: one(q[1], /<repeat>([^<]*)/), cdShf: one(q[1], /<shuffle>([^<]*)/), netRep: one(q[2], /<repeat>([^<]*)/), netShf: one(q[2], /<shuffle>([^<]*)/),
           net: one(q[2], /<playstatus>([^<]*)/).toLowerCase(), title: net('track'), artist: net('artist'), album: net('album'),
           band: one(q[3], /<band>([^<]*)/), freq: parseFloat(one(q[3], /<frequency>([^<]*)/)) || 0, stn: one(q[3], /<name>([^<]*)/), dab: one(q[3], /<freqblock>([^<]*)/) });
         this._update();
@@ -406,8 +409,10 @@ class ArcTVMusicCard extends HTMLElement {
     }
     OFF.forEach((x) => { this.shadowRoot.querySelector('[data-key=' + x + ']').disabled = !(d.commands && d.commands[x]) && !(d.radio && (x === 'fav' || x === 'favadd')); });
     this.shadowRoot.querySelector('[data-key=music]').disabled = !(d.dlna && d.library);
+    const idle = !on && !nas && act !== d.player;   // выключен — работают питание, «Музыка» и «Избранное» (решено 26.12)
+    this.shadowRoot.querySelectorAll('ha-card button[data-key]').forEach((b) => { const x = b.dataset.key; if (x !== 'music' && x !== 'fav' && (x !== 'favadd' || idle)) b.disabled = idle; });
     this.shadowRoot.querySelector('[data-key=info]').classList.toggle('act', !this._scr.hidden);
-    ['shuffle', 'repeat'].forEach((x) => this.shadowRoot.querySelector('[data-key=' + x + ']').classList.toggle('act', nas && !!Q[x] && Q[x] !== 'off'));
+    ['shuffle', 'repeat'].forEach((x) => this.shadowRoot.querySelector('[data-key=' + x + ']').classList.toggle('act', nas ? !!Q[x] && Q[x] !== 'off' : act !== d.player && (src === 'CD' ? /ON|ONE|ALL/.test(x === 'shuffle' ? R.cdShf : R.cdRep) : NETS.includes(src) && /ON|ONE|ALL/.test(x === 'shuffle' ? R.netShf : R.netRep))));
     Object.keys(SOURCES).forEach((x) => this.shadowRoot.querySelector('[data-key=' + x + ']').classList.toggle('act', !!src && this._sources(x).includes(src)));
     this._power.classList.toggle('on', on);
     if (this._dlg && this._dlg.open && this._path[0].radio) this._mark();
@@ -474,6 +479,14 @@ class ArcTVMusicCard extends HTMLElement {
       else { this._send(NETP[key], key); this._changed({}, 3000); }
       return;
     }
+    if (NETS.includes(src) && src !== 'Internet Radio' && d.telnet && !own && (key === 'shuffle' || key === 'repeat')) {
+      const z = this._state(d.dlna);
+      if (z && ['playing', 'paused', 'buffering'].includes(z.state)) { this._say('Для этой музыки кнопка не действует'); return; }   // прислали по DLNA: NS9x роняет сеть
+      if (key === 'shuffle') { const v = R.netShf !== 'ON'; this._send(v ? '>NS9K' : '>NS9M', key); this._changed({ netShf: v ? 'ON' : 'OFF' }, 2500); this._say(v ? 'Случайный порядок включён' : 'Случайный порядок выключен', 2500); return; }
+      const v = { OFF: 'ONE', ONE: 'ALL' }[R.netRep || 'OFF'] || 'OFF';
+      this._send(REPS[v][0], key); this._changed({ netRep: v }, 2500); this._say(REPS[v][1], 2500);
+      return;
+    }
     if (src === 'Tuner' && d.telnet && !own) {   // проверено на аппарате 26.12
       const fm = R.band !== 'DAB', up = key === 'up' || key === 'next', dn = key === 'down' || key === 'prev';
       if (key === 'tuner') { this._send(fm ? '>TMDA' : '>TMANFM', key); this._changed({ band: fm ? 'DAB' : 'FM', freq: 0, stn: '' }, 2500); return; }
@@ -515,7 +528,7 @@ class ArcTVMusicCard extends HTMLElement {
       const r = ['off', 'all', 'one'];
       this._call('media_player', 'repeat_set', { entity_id: d.player, repeat: r[(r.indexOf(this._state(d.player).attributes.repeat) + 1) % 3] });
     } else if (COMMANDS[key] && cmd === undefined) this._send(COMMANDS[key], key);
-    else this._say('Команда для этой кнопки ещё не подобрана');
+    else this._say(key === 'shuffle' || key === 'repeat' ? 'Для этого источника кнопка не действует' : 'Команда для этой кнопки ещё не подобрана');
   }
 
   _send(cmd, key) {
@@ -542,7 +555,7 @@ class ArcTVMusicCard extends HTMLElement {
     b.addEventListener('contextmenu', (e) => e.preventDefault());
   }
   _hold(b, ms, how, run) {
-    if (!this._hass || this._holdT) return;
+    if (!this._hass || this._holdT || b.disabled) return;
     this._holdB = b; this._holdHow = how;
     b.classList.add('hold');
     this._holdT = setTimeout(() => { this._holdEnd(true); this._haptic('success'); run(); }, ms);
