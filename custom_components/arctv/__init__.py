@@ -68,6 +68,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry) -> boo
     await async_setup_lampa(hass)
     from .music import async_setup_music   # 1.6.0: музыка с NAS на сетевом плеере
     await async_setup_music(hass)
+    from .radio import async_setup_radio   # 1.6.5: станции из Music Assistant
+    async_setup_radio(hass)
     entry.async_on_unload(entry.add_update_listener(_options_changed))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
