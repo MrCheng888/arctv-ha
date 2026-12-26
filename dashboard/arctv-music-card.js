@@ -1,9 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.12.2, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.13.0, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.12.2';
+const VERSION = '1.13.0';
 const HOLD_MS = 500;    // питание (и включить, и выключить) «Стоп» и «Инфо» — удержанием
 const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
@@ -211,12 +211,13 @@ class ArcTVMusicCard extends HTMLElement {
         Object.assign(this._real, { vol: num(p[0], 'dispvalue'), mute: /<mute>\s*on/i.test(p[1]), spk: num(p[2], 'value'), dim: num(p[3], 'value'), bass: num(p[4], 'bassboost') });
         this._update();
       }
-      const q = p && await ask(['GetSourceStatus', 'GetCDStatus', 'GetNetAudioStatus']);
+      const q = p && await ask(['GetSourceStatus', 'GetCDStatus', 'GetNetAudioStatus', 'GetTunerStatus']);
       if (q) {
         const one = (x, re) => { const m = re.exec(x); if (!m) return ''; const t = document.createElement('textarea'); t.innerHTML = m[1].replace(/&amp;/g, '&'); return t.value.trim(); };
         const name = one(q[0], /<source>([^<]*)/), net = (id) => one(q[2], new RegExp('id="' + id + '"[^>]*>([^<]*)'));
         Object.assign(this._real, { src: NAMES[name] || name, disc: one(q[1], /<playstatus>\s*(\w+)/), track: num(q[1], 'trackno'),
-          net: one(q[2], /<playstatus>([^<]*)/).toLowerCase(), title: net('track'), artist: net('artist'), album: net('album') });
+          net: one(q[2], /<playstatus>([^<]*)/).toLowerCase(), title: net('track'), artist: net('artist'), album: net('album'),
+          band: one(q[3], /<band>([^<]*)/), freq: parseFloat(one(q[3], /<frequency>([^<]*)/)) || 0, stn: one(q[3], /<name>([^<]*)/), dab: one(q[3], /<freqblock>([^<]*)/) });
         this._update();
       }
     } catch (e) { /* не ответил — оставить как было */ }
@@ -373,18 +374,20 @@ class ArcTVMusicCard extends HTMLElement {
     const src = on ? this._source(a) : '';
     const lv = this._real.vol !== undefined ? this._real.vol : a.volume_level != null ? Math.round(a.volume_level * 100) : null, muted = on && this._muted(), spk = this._real.spk;
     const R = this._real, disc = src === 'CD' && R.disc ? { PLAY: R.track ? 'трек ' + R.track : 'играет', PAUSE: 'пауза', STOP: 'стоп' }[R.disc] || '' : '';
+    const tun = src === 'Tuner' && R.band ? R.band + (R.band !== 'DAB' && R.freq ? ' ' + R.freq.toFixed(2).replace('.', ',') : '') : '';
     const vol = on && lv != null ? muted ? 'без звука' : 'громкость ' + lv : '';
     this.shadowRoot.querySelector('[data-key=mute]').classList.toggle('act', muted);
     this.shadowRoot.querySelector('[data-key=tone]').classList.toggle('act', on && !!R.bass);   // усиление баса включено
     [1, 2].forEach((x) => this._spkAB[x - 1].classList.toggle('lit', spk === x || spk === 3));   // рабочие колонки светятся
     this._spkBtn.setAttribute('aria-label', 'Колонки' + (SPK[spk] ? ', включены ' + SPK[spk] : ' A / B'));
     this._info.className = this._msg ? 'err' : '';
-    this._info.textContent = this._msg || (!s || s.state === 'unavailable' ? 'нет связи' : on ? [TITLES[src] || src, disc, vol].filter(Boolean).join(' · ') || 'включён' : 'выключен');
+    this._info.textContent = this._msg || (!s || s.state === 'unavailable' ? 'нет связи' : on ? [TITLES[src] || src, disc || tun, vol].filter(Boolean).join(' · ') || 'включён' : 'выключен');
 
-    const act = this._active(), p = this._state(act), pa = (p && p.attributes) || {}, nas = this._list(), Q = this._q || {}, mine = !nas && act !== d.player && NETS.includes(src) && ['play', 'pause'].includes(R.net) && !!R.title, show = mine || nas || (this._busy(act) && !!pa.media_title && (act === d.player || !d.app));
+    const act = this._active(), p = this._state(act), pa = (p && p.attributes) || {}, nas = this._list(), Q = this._q || {}, mine = !nas && act !== d.player && NETS.includes(src) && ['play', 'pause'].includes(R.net) && !!R.title, radio = !nas && act !== d.player && !!tun, show = mine || radio || nas || (this._busy(act) && !!pa.media_title && (act === d.player || !d.app));
     this._scr.classList.toggle('off', !show); this._scr.setAttribute('aria-hidden', String(!show));
     if (show) {
-      const m = mine ? { t: R.title, a: R.artist, who: R.album || TITLES[src] || src, paused: R.net === 'pause' } : null;
+      let m = mine ? { t: R.title, a: R.artist, who: R.album || TITLES[src] || src, paused: R.net === 'pause' } : null;
+      if (radio) m = { t: R.band === 'DAB' ? R.stn || 'Станций не найдено' : R.freq ? R.freq.toFixed(2).replace('.', ',') + ' МГц' : 'Настройка…', a: R.band === 'DAB' ? R.dab : R.stn, who: 'Тюнер · ' + (R.band === 'DAB' ? 'цифровой, DAB' : 'FM') };
       const who = nas ? 'Песня ' + Q.n + ' из ' + Q.count + (Q.repeat === 'one' ? ' · повтор песни' : Q.repeat === 'all' ? ' · повтор списка' : '') + (Q.paused ? ' · пауза' : '') : act === d.player && this._station() ? this._name1(this._station()) : act === d.player ? (pa.media_album_name || '').trim() || 'Музыка из HA' : TITLES[src] || src;
       (m ? [m.who + (m.paused ? ' · пауза' : ''), m.t, m.a] : [who + (p && p.state === 'paused' && !Q.paused ? ' · пауза' : ''), fix(nas ? Q.title || pa.media_title : pa.media_title), fix((nas && Q.artist) || pa.media_artist)]).forEach((t, i) => { this._lines[i].textContent = t; });
       let pic = pa.entity_picture_local || pa.entity_picture || '';
@@ -470,6 +473,20 @@ class ArcTVMusicCard extends HTMLElement {
       if (key === 'play') { const go = R.net !== 'play'; this._send(go ? '>NS9A' : '>NS9B', key); this._changed({ net: go ? 'play' : 'pause' }, 3000); }
       else { this._send(NETP[key], key); this._changed({}, 3000); }
       return;
+    }
+    if (src === 'Tuner' && d.telnet && !own) {   // проверено на аппарате 26.12
+      const fm = R.band !== 'DAB', up = key === 'up' || key === 'next', dn = key === 'down' || key === 'prev';
+      if (key === 'tuner') { this._send(fm ? '>TMDA' : '>TMANFM', key); this._changed({ band: fm ? 'DAB' : 'FM', freq: 0, stn: '' }, 2500); return; }
+      if (up || dn) {   // следующая станция: поиск идёт сам, до нескольких секунд
+        this._send('>' + (fm ? 'TFAN' : 'TFDA') + (up ? 'UP' : 'DOWN'), key);
+        this._changed({ stn: '' }, 2000); clearTimeout(this._tuneT); this._tuneT = setTimeout(() => this._read(), 5500);
+        return;
+      }
+      if ((key === 'left' || key === 'right') && fm && R.freq) {   // точно, по 0,05 МГц
+        const f = Math.min(108, Math.max(87.5, Math.round((R.freq + (key === 'left' ? -0.05 : 0.05)) * 100) / 100));
+        this._send('>TFAN' + String(Math.round(f * 100)).padStart(6, '0'), key); this._changed({ freq: f, stn: '' }, 1200);
+        return;
+      }
     }
     if (key === 'server' && d.telnet) {   // источник «Music Server» через HA не включается
       this._send('>SISERVER', key); this._changed({ src: 'Music Server', title: '' }, 4000);
