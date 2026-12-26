@@ -1,10 +1,11 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.6.0, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.7.0, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.6.0';
-const HOLD_MS = 500;   // питание — удержанием: и включить, и выключить
+const VERSION = '1.7.0';
+const HOLD_MS = 500;    // питание — удержанием: и включить, и выключить
+const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
 const DIRECT = '/goform/formiPhoneAppDirect.xml?';
 // Источники: несколько имён — каждое нажатие выбирает следующий, как на обычном пульте
@@ -73,8 +74,9 @@ ha-icon{--mdc-icon-size:18px;color:#c9cdd2;pointer-events:none}
 .scr p+p+p{font-size:13px;font-weight:400;color:#d9a65a}
 .power{background:linear-gradient(#ee5a4e,#b9291f)}
 .power ha-icon{--mdc-icon-size:24px;color:#fff}
-.power::after{content:"";position:absolute;inset:0;background:#fff;opacity:.45;transform:scaleY(0);transform-origin:bottom}
-.power.hold::after{transform:scaleY(1);transition:transform ${HOLD_MS}ms linear}
+.power::after,.spk::after{content:"";position:absolute;inset:0;background:#fff;opacity:.45;transform:scaleY(0);transform-origin:bottom}
+.hold::after{transform:scaleY(1);transition:transform ${HOLD_MS}ms linear}
+.spk.hold::after{transition-duration:${SPK_MS}ms}
 .src button,.vv>button{height:52px}
 .src .act,.vv .act{color:#ffc772;box-shadow:inset 0 0 0 1px #ffb648,0 0 9px rgba(255,170,50,.28)}
 .src .act ha-icon,.vv .act ha-icon{color:#ffc772}
@@ -215,18 +217,16 @@ class ArcTVMusicCard extends HTMLElement {
     card.append(scr);
 
     const pw = this._power = this._btn({ icon: 'mdi:power', label: 'Питание', cls: 'power' }, null);
-    pw.addEventListener('pointerdown', (e) => { if (e.button === 0 || e.pointerType !== 'mouse') this._holdStart(); });
-    ['pointerup', 'pointerleave', 'pointercancel', 'blur'].forEach((ev) => pw.addEventListener(ev, () => this._holdEnd()));
-    pw.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) this._holdStart(); });
-    pw.addEventListener('keyup', () => this._holdEnd());
-    pw.addEventListener('contextmenu', (e) => e.preventDefault());
+    this._holdable(pw, () => this._holdStart());
     card.append(this._row('c4', [k('eject', 'mdi:eject', 'Лоток'), k('sleep', 'mdi:sleep', 'Сон'), k('clock', 'mdi:clock-outline', 'Часы'), pw]));
 
     card.append(this._row('c3 src g', [k('radio', 'mdi:web', 'Интернет-\nрадио'), k('usb', 'mdi:usb', 'USB'), k('server', 'mdi:server-network', 'Музыкальные\nсерверы'),
       k('tuner', 'mdi:radio-tower', 'Тюнер'), k('analog', 'mdi:audio-input-rca', 'Аналоговый\nвход'), k('optical', 'mdi:toslink', 'Оптический\nвход')]));
     card.append(this._row('c2 src', [k('cd', 'mdi:disc', 'CD'), k('bluetooth', 'mdi:bluetooth', 'Bluetooth')]));
+    const spk = this._btn(k('speaker', null, 'Колонки\nA / B', 'Колонки: удерживать секунду', 'spk'), null);
+    this._holdable(spk, () => this._hold(spk, SPK_MS, 'секунду', () => this._key('speaker')));
     card.append(this._row('c3 tr g', [k('prev', 'mdi:skip-previous', 'Канал −', 'Предыдущая запись или канал'), k('play', 'mdi:play-pause', null, 'Воспроизведение или пауза'), k('next', 'mdi:skip-next', 'Канал +', 'Следующая запись или канал'),
-      k('speaker', null, 'Колонки\nA / B'), k('stop', 'mdi:stop', null, 'Стоп'), k('volab', null, 'Громкость\nA / B')]));
+      spk, k('stop', 'mdi:stop', null, 'Стоп'), k('volab', null, 'Громкость\nA / B')]));
     const rock = document.createElement('div'), cap = document.createElement('span');
     rock.className = 'rock'; cap.textContent = 'Громк.';
     rock.append(this._vol('volup', 'mdi:plus', 'Громче'), cap, this._vol('voldown', 'mdi:minus', 'Тише'));
@@ -366,24 +366,34 @@ class ArcTVMusicCard extends HTMLElement {
     } else this._call('denonavr', 'get_command', { entity_id: d.media_player, command: x[0] === '/' ? x : DIRECT + encodeURIComponent(x) });
   }
 
-  _holdStart() {
+  // Кнопка срабатывает только удержанием: start — начать, отпустили раньше — отмена
+  _holdable(b, start) {
+    b.addEventListener('pointerdown', (e) => { if (e.button === 0 || e.pointerType !== 'mouse') start(); });
+    ['pointerup', 'pointerleave', 'pointercancel', 'blur'].forEach((ev) => b.addEventListener(ev, () => this._holdEnd()));
+    b.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) start(); });
+    b.addEventListener('keyup', () => this._holdEnd());
+    b.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+  _hold(b, ms, how, run) {
     if (!this._hass || this._holdT) return;
+    this._holdB = b; this._holdHow = how;
+    b.classList.add('hold');
+    this._holdT = setTimeout(() => { this._holdEnd(true); this._haptic('success'); run(); }, ms);
+  }
+  _holdStart() {
     const id = this._dev.media_player, on = this._isOn();   // что делать — решает состояние в начале нажатия
-    this._power.classList.add('hold');
-    this._holdT = setTimeout(() => {
-      this._holdEnd(true);
-      this._haptic('success');
+    this._hold(this._power, HOLD_MS, 'полсекунды', () => {
       if (!on) this._say('включаю…', 6000);
       this._call('media_player', on ? 'turn_off' : 'turn_on', { entity_id: id });
-    }, HOLD_MS);
+    });
   }
 
   _holdEnd(done) {
     if (!this._holdT) return;
     clearTimeout(this._holdT);
     this._holdT = null;
-    this._power.classList.remove('hold');
-    if (done !== true) this._say('Держите кнопку полсекунды', 2500);
+    this._holdB.classList.remove('hold');
+    if (done !== true) this._say('Держите кнопку ' + this._holdHow, 2500);
   }
 
   async _call(domain, service, data) {
