@@ -1,8 +1,8 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.1.0, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.2.0, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const HOLD_MS = 1000;
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
 const DIRECT = '/goform/formiPhoneAppDirect.xml?';
@@ -19,9 +19,10 @@ const set = (name, v) => '<cmd id="1">' + name + '</cmd><value>' + v + '</value>
 const COMMANDS = {
   up: NET + 'CurUp', down: NET + 'CurDown', left: NET + 'CurLeft', right: NET + 'CurRight', enter: NET + 'CurEnter', back: NET + 'CurLeft',
   eject: cd('other', 1), plus10: cd('tenkey', 10), clear: cd('tenkey', 11),
-  dimmer: [3, 2, 1, 0, 4].map((v) => set('SetDimmer', v)), speaker: [1, 3, 2].map((v) => set('SetSpAB', v)),
+  dimmer: [3, 2, 1, 0, 4].map((v) => set('SetDimmer', v)), speaker: [1, 2, 3].map((v) => set('SetSpAB', v)),
 };
 for (let i = 0; i < 10; i++) COMMANDS['n' + i] = cd('tenkey', i);
+const SPK = { 1: 'A', 2: 'B', 3: 'A + B' };
 const PLAY = { prev: 'media_previous_track', play: 'media_play_pause', stop: 'media_stop', next: 'media_next_track' };
 const k = (key, icon, text, label, cls) => ({ key, icon, text, label, cls });
 const n = (d, sub) => ({ key: d === '+10' ? 'plus10' : 'n' + d, text: d, sub, label: 'Цифра ' + d });
@@ -63,6 +64,9 @@ ha-icon{--mdc-icon-size:18px;color:#c9cdd2;pointer-events:none}
 .src .act ha-icon{color:#ffc772}
 .tr button{font-size:10px}
 .tr ha-icon{--mdc-icon-size:24px;color:#ffc772}
+.ab{display:flex;gap:6px;margin-top:1px}
+.ab i{font-style:normal;font-size:14px;line-height:19px;width:24px;border-radius:5px;color:#8b9096;background:rgba(0,0,0,.28)}
+.ab .lit{color:#1a1206;background:#ffb648;box-shadow:0 0 8px rgba(255,170,50,.6)}
 .rock{grid-row:1/span 2;grid-column:3;display:flex;flex-direction:column;justify-content:space-between;border:1px solid #08090a;border-radius:9px;background:linear-gradient(#4b4f54,#2e3135 50%,#26292c);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 2px 3px #000;overflow:hidden}
 .rock button{border:0;border-radius:0;background:none;box-shadow:none;height:46px}
 .rock ha-icon{--mdc-icon-size:28px;color:#fff}
@@ -93,7 +97,22 @@ class ArcTVMusicCard extends HTMLElement {
   set hass(hass) { this._hass = hass; this._update(); }
   getCardSize() { return 18; }
   getGridOptions() { return { columns: 12, min_columns: 6 }; }
-  disconnectedCallback() { this._holdEnd(true); this._volEnd(); }
+  connectedCallback() { clearInterval(this._tick); this._tick = setInterval(() => this._readSpk(), 30000); }
+  disconnectedCallback() { this._holdEnd(true); this._volEnd(); clearInterval(this._tick); }
+
+  // Какие колонки включены: спросить аппарат — при открытии, включении, после нажатия и раз в 30 с
+  async _readSpk() {
+    const d = this._dev, own = d.commands && 'speaker' in d.commands;
+    if (!this._hass || !d.app || own || this._reading || document.hidden || !this._isOn()) return;
+    this._reading = true;
+    try {
+      const [domain, service] = d.app.split('.');
+      const r = await this._hass.callWS({ type: 'call_service', domain, service, service_data: { page: 'AppCommand.xml', body: '<cmd id="1">GetSpABStatus</cmd>' }, return_response: true });
+      const m = /<value>\s*(\d)/.exec((r && r.response && r.response.content) || '');
+      if (d === this._dev) { this._spk = m && SPK[m[1]] ? +m[1] : 0; this._update(); }
+    } catch (e) { /* не ответил — оставить как было */ }
+    this._reading = false;
+  }
 
   get _dev() { return this._config.devices[this._cur]; }
   _state(id) { return id && this._hass ? this._hass.states[id] : undefined; }
@@ -187,12 +206,16 @@ class ArcTVMusicCard extends HTMLElement {
     this._foot = document.createElement('div'); this._foot.className = 'foot';
     card.append(this._foot);
     root.append(st, card);
+    this._spkBtn = root.querySelector('[data-key=speaker]');
+    const ab = document.createElement('span'); ab.className = 'ab';
+    this._spkAB = ['A', 'B'].map((x) => { const i = document.createElement('i'); i.textContent = x; ab.append(i); return i; });
+    this._spkBtn.textContent = 'Колонки'; this._spkBtn.append(ab);
     this._update();
   }
 
   _select(i) {
     this._holdEnd(true); this._volEnd();
-    this._cur = i; this._msg = null;
+    this._cur = i; this._msg = null; this._spk = 0; this._was = false;
     try { localStorage.setItem('arctv-music-device', this._dev.media_player); } catch (e) { /* хранилище недоступно */ }
     this._update();
   }
@@ -208,6 +231,9 @@ class ArcTVMusicCard extends HTMLElement {
     this._foot.textContent = d.label || ''; this._foot.style.display = d.label ? '' : 'none';
     const src = on ? ALIAS[a.source] || a.source || '' : '';
     const vol = on && a.volume_level != null ? 'громкость ' + Math.round(a.volume_level * 100) + (a.is_volume_muted ? ', без звука' : '') : '';
+    if (on && !this._was) { this._was = true; this._readSpk(); } else if (!on) { this._was = false; this._spk = 0; }
+    [1, 2].forEach((x) => this._spkAB[x - 1].classList.toggle('lit', this._spk === x || this._spk === 3));   // рабочие колонки светятся
+    this._spkBtn.setAttribute('aria-label', 'Колонки' + (SPK[this._spk] ? ', включены ' + SPK[this._spk] : ' A / B'));
     this._info.className = this._msg ? 'err' : '';
     this._info.textContent = this._msg || (!s || s.state === 'unavailable' ? 'нет связи' : on ? [src, vol].filter(Boolean).join(' · ') || 'включён' : 'выключен');
 
@@ -236,6 +262,13 @@ class ArcTVMusicCard extends HTMLElement {
     const cmd = d.commands && key in d.commands ? d.commands[key] : undefined;   // настройка важнее встроенного
     if (!this._isOn() && !(own && PLAY[key])) { this._say((d.label || d.name) + ' выключен'); return; }
     if (cmd) { this._send(cmd, key); return; }
+    if (key === 'speaker' && d.app) {
+      const v = SPK[this._spk] ? this._spk % 3 + 1 : 1;   // A → B → A + B
+      this._spk = v; this._update();
+      this._send(COMMANDS.speaker[v - 1], key);
+      setTimeout(() => this._readSpk(), 1500);
+      return;
+    }
     if (SOURCES[key]) {
       const list = this._sources(key), i = list.indexOf(a.source);
       this._call('media_player', 'select_source', { entity_id: id, source: list[(i + 1) % list.length] });
