@@ -1,9 +1,9 @@
 """ArcTV: музыка с NAS на сетевом плеере (1.6.0, решено пользователем 26.12).
 
 Плеер сам берёт исходный файл с NAS (DLNA), HA только говорит, какой. Такой плеер (dlna_dmr) помнит одну песню, поэтому список
-держим здесь: песня кончилась — даём следующую. На паузе плеер через минуту засыпает: место помним сами, проснулся — включаем песню
-заново и перематываем (1.6.3; первую секунду песни он перемотку не принимает). 1.6.2 (решено пользователем 26.12): остановили, выключили или включили
-другое — последняя песня и место хранятся на диске без срока; спящий плеер кнопка ⏯ не включает (это решает карточка). Выбирает музыку карточка arctv-music-card: команды arctv/music/play, cmd, subscribe;
+держим здесь: песня кончилась — даём следующую. На паузе плеер через минуту засыпает: не уснул — продолжаем
+с места, уснул — та же песня с начала (1.6.4, решено пользователем 26.12). 1.6.2 (решено пользователем 26.12): выключили, остановили другим пультом или
+включили другое — последняя песня хранится на диске без срока; спящий плеер кнопка ⏯ не включает (это решает карточка). Выбирает музыку карточка arctv-music-card: команды arctv/music/play, cmd, subscribe;
 обложки — /api/arctv/art (телефон снаружи NAS не видит).
 """
 from __future__ import annotations
@@ -36,9 +36,8 @@ MAX = 1000            # песен в списке
 TAIL = 8              # с, осталось меньше — песня доиграла, больше — её остановили
 RESTART = 5           # с, «назад» после этого — в начало песни
 WAKE = 20             # с, ждём плеер: просыпаясь, он на пару секунд пропадает из сети
-START = 10            # с, ждём начала песни
-SEEK_WAIT = 8         # с, ждём, когда можно перемотать
-CAN_PAUSE, CAN_SEEK = 1, 2   # MediaPlayerEntityFeature
+START = 6             # с, ждём начала песни
+CAN_PAUSE = 1         # MediaPlayerEntityFeature
 TRIES = 3             # раз включаем одну песню
 GONE = ("unavailable", "unknown")
 FAILS = 3             # не включились подряд — остановиться
@@ -95,11 +94,11 @@ class Queue:
         if not self.on:
             return None
         return {"items": self.items, "order": self.order, "pos": self.pos, "shuffle": self.shuffle, "repeat": self.repeat, "single": self.single,
-                "artist": self._artist, "at": round(self._clock(), 1)}
+                "artist": self._artist}
 
     def restore(self, d: dict) -> None:
         self.items, self.order, self.pos = d["items"], d["order"], d["pos"]
-        self.shuffle, self.repeat, self._artist, self._pos0 = d["shuffle"], d["repeat"], d["artist"], d["at"]
+        self.shuffle, self.repeat, self._artist = d["shuffle"], d["repeat"], d["artist"]
         self.single = bool(d.get("single"))
         self.on = self.paused = True
 
@@ -135,9 +134,9 @@ class Queue:
             self._go()
         elif cmd == "play":
             if self.paused and self._is("paused"):
-                self._run(self._continue(self._pos0))
+                self._run(self._continue())
             elif self.paused:
-                self._go(self._pos0)
+                self._go()
             elif self._seen:
                 self._hold(self._clock())
                 self.hass.async_create_task(self._call("media_pause" if self._can(CAN_PAUSE) else "media_stop"))
@@ -145,7 +144,7 @@ class Queue:
                 return False
         elif cmd == "stop":
             playing = self._is("paused", *BUSY)
-            self._hold(0)   # ⏯ потом начнёт эту песню сначала
+            self.end()   # закончили слушать: список забыт (решено пользователем 26.12)
             if playing:
                 self.hass.async_create_task(self._call("media_stop"))
         elif cmd == "shuffle":
@@ -173,8 +172,8 @@ class Queue:
             self._task.cancel()
         self._task = self.hass.async_create_background_task(job, "arctv_music")
 
-    async def _continue(self, at: float) -> None:
-        """Плеер на паузе — просто продолжить; не вышло — включить заново с того же места."""
+    async def _continue(self) -> None:
+        """Плеер на паузе — просто продолжить; не вышло — включить песню заново."""
         try:
             await self._call("media_play")
             end = time.monotonic() + 4
@@ -184,10 +183,10 @@ class Queue:
             _LOGGER.info("ArcTV: не продолжить с паузы: %s", err)
         if self.paused:
             self._task = None
-            self._go(at)
+            self._go()
 
     def _hold(self, at: float) -> None:
-        """Больше не играет — запомнить песню и место."""
+        """Больше не играет — запомнить песню."""
         if self._task and not self._task.done():
             self._task.cancel()
         self._pos0, self._t0, self._seen, self._switching, self.paused = at, None, False, False, True
@@ -219,11 +218,11 @@ class Queue:
     async def _call(self, service: str, **data: Any) -> None:
         await self.hass.services.async_call("media_player", service, {"entity_id": self.entity, **data}, blocking=True)
 
-    def _go(self, at: float = 0) -> None:
+    def _go(self) -> None:
         self.paused = False
-        self._switching, self._seen, self._pos0, self._t0 = True, False, at, None
+        self._switching, self._seen, self._pos0, self._t0 = True, False, 0.0, None
         self._tell()
-        self._run(self._start(at))
+        self._run(self._start())
 
     async def _begin(self, it: dict) -> Any:
         """Включить песню и дождаться, что она пошла. Плеер спал — первую команду он теряет, повторить."""
@@ -248,7 +247,7 @@ class Queue:
                 await asyncio.sleep(0.1)
         raise TimeoutError("плеер не начал играть")
 
-    async def _start(self, at: float = 0) -> None:
+    async def _start(self) -> None:
         fails = 0
         await asyncio.sleep(0.25)   # быстро листают — включить только последнюю
         while self.on:
@@ -259,21 +258,12 @@ class Queue:
                 self._artist = str(st.attributes.get("media_artist") or "")
                 self._pos0, self._t0, self._seen, self._switching = SETTLE, time.monotonic(), True, False
                 self._tell()
-                if at > 3:
-                    try:
-                        end = time.monotonic() + SEEK_WAIT
-                        while not self._can(CAN_SEEK) and time.monotonic() < end:
-                            await asyncio.sleep(0.2)
-                        await self._call("media_seek", seek_position=at)
-                    except Exception as err:  # noqa: BLE001 — не перемотать: играет с начала
-                        _LOGGER.warning("ArcTV: не перемотать к месту паузы: %s", err)
                 return
             except asyncio.CancelledError:
                 raise
             except Exception as err:  # noqa: BLE001 — файл не открылся или плеер не ответил
                 _LOGGER.warning("ArcTV: не включилась песня %s: %s", it.get("title"), err or type(err).__name__)
                 fails += 1
-                at = 0
             if fails >= FAILS or self.pos + 1 >= len(self.order):
                 self._task = None
                 self._hold(0)
@@ -426,7 +416,7 @@ async def async_setup_music(hass: HomeAssistant) -> None:
         queues.clear()
 
     async def _stopping(_event: Event) -> None:
-        await store.async_save(_dump())   # место в песне — на момент остановки HA
+        await store.async_save(_dump())
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _stopping)
     hass.http.register_view(ArtView())
     for cmd in (ws_play, ws_cmd, ws_subscribe):

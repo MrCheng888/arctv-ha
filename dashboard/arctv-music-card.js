@@ -1,10 +1,10 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.9.5, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.9.6, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.9.5';
-const HOLD_MS = 500;    // питание — удержанием: и включить, и выключить
+const VERSION = '1.9.6';
+const HOLD_MS = 500;    // питание (и включить, и выключить) и «Стоп» — удержанием
 const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
 const DIRECT = '/goform/formiPhoneAppDirect.xml?';
@@ -88,7 +88,9 @@ ha-icon{--mdc-icon-size:18px;color:#c9cdd2;pointer-events:none}
 .nm span{display:block;font-size:12px;color:#a9adb2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nm .err{color:#ff9a94;white-space:normal}
 .scr{display:grid;grid-template-columns:auto minmax(0,1fr);gap:11px;align-items:center;padding:10px;border-radius:12px;background:linear-gradient(#050607,#0c0e10);border:1px solid #000;box-shadow:inset 0 2px 8px #000,0 1px 0 #4a4e53;color:#ffc772}
-.scr[hidden]{display:none}
+.scr p{min-height:1.25em;line-height:1.25}
+.scr>*{transition:opacity .4s}
+.scr.off>*{opacity:0}   /* погас, но место держит — кнопки не прыгают */
 .cv{width:56px;height:56px;border-radius:7px;background:#23262a center/cover no-repeat;display:flex;align-items:center;justify-content:center}
 .cv ha-icon{--mdc-icon-size:28px;color:#ffc772}
 .scr p{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:#b08c55}
@@ -96,7 +98,7 @@ ha-icon{--mdc-icon-size:18px;color:#c9cdd2;pointer-events:none}
 .scr p+p+p{font-size:13px;font-weight:400;color:#d9a65a}
 .power{background:linear-gradient(#ee5a4e,#b9291f)}
 .power ha-icon{--mdc-icon-size:24px;color:#fff}
-.power::after,.spk::after{content:"";position:absolute;inset:0;background:#fff;opacity:.45;transform:scaleY(0);transform-origin:bottom}
+.power::after,.spk::after,.stp::after{content:"";position:absolute;inset:0;background:#fff;opacity:.45;transform:scaleY(0);transform-origin:bottom}
 .hold::after{transform:scaleY(1);transition:transform ${HOLD_MS}ms linear}
 .spk.hold::after{transition-duration:${SPK_MS}ms}
 .src button,.vv>button{height:52px}
@@ -172,8 +174,22 @@ class ArcTVMusicCard extends HTMLElement {
   set hass(hass) { this._hass = hass; this._follow(); this._update(); }
   getCardSize() { return 18; }
   getGridOptions() { return { columns: 12, min_columns: 6 }; }
-  connectedCallback() { this._follow(); clearInterval(this._tick); this._tick = setInterval(() => this._read(), 30000); }
-  disconnectedCallback() { this._holdEnd(true); this._volEnd(); clearInterval(this._tick); this._unfollow(); if (this._dlg) this._dlg.close(); }
+  // Открыта старая страница, а в HA уже новая версия карточки — перезагрузить (один раз на версию)
+  async _fresh() {
+    try {
+      const r = (await this._hass.callWS({ type: 'lovelace/resources' })).find((x) => x.url.includes('arctv-music-card.js')), v = r && (/[?&]v=([\d.]+)/.exec(r.url) || [])[1];
+      if (!v || v === VERSION || sessionStorage.getItem('arctv-music-v') === v) return;
+      sessionStorage.setItem('arctv-music-v', v);
+      this._reload();
+    } catch (e) { /* в другой раз */ }
+  }
+  _reload() { location.reload(); }
+
+  connectedCallback() {
+    if (!this._vis) this._vis = () => { if (!document.hidden && this._hass) { this._fresh(); this._read(); } };
+    document.addEventListener('visibilitychange', this._vis);
+    this._follow(); clearInterval(this._tick); this._tick = setInterval(() => this._read(), 30000); }
+  disconnectedCallback() { document.removeEventListener('visibilitychange', this._vis); this._holdEnd(true); this._volEnd(); clearInterval(this._tick); this._unfollow(); if (this._dlg) this._dlg.close(); }
 
   // Громкость, «без звука», колонки, яркость — у самого аппарата: HA у этой модели их не обновляет.
   // При открытии, включении, через 0,8 с после нажатия и раз в 30 с
@@ -224,7 +240,7 @@ class ArcTVMusicCard extends HTMLElement {
     const id = this._dev && this._dev.dlna, c = this._hass && this._hass.connection;
     if (c && c !== this._conn && c.addEventListener) {   // связь прервалась и вернулась (HA перезапущен, телефон спал) — следить заново
       this._conn = c;
-      c.addEventListener('ready', () => { if (c !== this._conn) return; this._fun = null; this._fid = ''; this._follow(); });
+      c.addEventListener('ready', () => { if (c !== this._conn) return; this._fun = null; this._fid = ''; this._follow(); this._fresh(); });
     }
     if (!c || !this.isConnected || (this._fid || '') === (id || '')) return;
     this._unfollow();
@@ -294,7 +310,7 @@ class ArcTVMusicCard extends HTMLElement {
     nm.append(this._name, this._info);
     card.append(nm);
 
-    const scr = this._scr = document.createElement('div'); scr.className = 'scr'; scr.hidden = true;
+    const scr = this._scr = document.createElement('div'); scr.className = 'scr off';
     this._cover = document.createElement('div'); this._cover.className = 'cv';
     const tx = document.createElement('div');
     this._lines = [0, 1, 2].map(() => { const p = document.createElement('p'); tx.append(p); return p; });
@@ -310,8 +326,10 @@ class ArcTVMusicCard extends HTMLElement {
     card.append(this._row('c3 src', [k('cd', 'mdi:disc', 'CD'), k('bluetooth', 'mdi:bluetooth', 'Bluetooth'), k('optical', 'mdi:toslink', 'Оптический\nвход')]));
     const spk = this._btn(k('speaker', null, 'Колонки\nA / B', 'Колонки: удерживать секунду', 'spk'), null);
     this._holdable(spk, () => this._hold(spk, SPK_MS, 'секунду', () => this._key('speaker')));
+    const stp = this._btn(k('stop', 'mdi:stop', null, 'Стоп: удерживать полсекунды', 'stp'), null);
+    this._holdable(stp, () => this._hold(stp, HOLD_MS, 'полсекунды', () => this._key('stop')));
     card.append(this._row('c3 tr g', [k('prev', 'mdi:skip-previous', 'Канал −', 'Предыдущая запись или канал'), k('play', 'mdi:play-pause', null, 'Воспроизведение или пауза'), k('next', 'mdi:skip-next', 'Канал +', 'Следующая запись или канал'),
-      spk, k('stop', 'mdi:stop', null, 'Стоп'), k('volab', null, 'Громкость\nA / B')]));
+      spk, stp, k('volab', null, 'Громкость\nA / B')]));
     const rock = document.createElement('div'), cap = document.createElement('span');
     rock.className = 'rock'; cap.textContent = 'Громк.';
     rock.append(this._vol('volup', 'mdi:plus', 'Громче'), cap, this._vol('voldown', 'mdi:minus', 'Тише'));
@@ -362,7 +380,7 @@ class ArcTVMusicCard extends HTMLElement {
     this._info.textContent = this._msg || (!s || s.state === 'unavailable' ? 'нет связи' : on ? [TITLES[src] || src, disc, vol].filter(Boolean).join(' · ') || 'включён' : 'выключен');
 
     const act = this._active(), p = this._state(act), pa = (p && p.attributes) || {}, nas = this._list(), Q = this._q || {}, mine = !nas && act !== d.player && NETS.includes(src) && ['play', 'pause'].includes(R.net) && !!R.title, show = mine || nas || (this._busy(act) && !!pa.media_title && (act === d.player || !d.app));
-    this._scr.hidden = !show;
+    this._scr.classList.toggle('off', !show); this._scr.setAttribute('aria-hidden', String(!show));
     if (show) {
       const m = mine ? { t: R.title, a: R.artist, who: R.album || TITLES[src] || src, paused: R.net === 'pause' } : null;
       const who = nas ? 'Песня ' + Q.n + ' из ' + Q.count + (Q.repeat === 'one' ? ' · повтор песни' : Q.repeat === 'all' ? ' · повтор списка' : '') + (Q.paused ? ' · пауза' : '') : act === d.player ? (pa.media_album_name || '').trim() || 'Музыка из HA' : TITLES[src] || src;
@@ -417,6 +435,10 @@ class ArcTVMusicCard extends HTMLElement {
       return;
     }
     if (NETS.includes(src) && d.telnet && !own && (NETP[key] || key === 'play')) {
+      const z = this._state(d.dlna), zs = z && z.state;
+      if (['playing', 'paused', 'buffering'].includes(zs) && (key === 'play' || key === 'stop')) {   // файл прислали по DLNA: от NS9x у аппарата падает сеть
+        this._call('media_player', key === 'stop' ? 'media_stop' : zs === 'paused' ? 'media_play' : 'media_pause', { entity_id: d.dlna }); return;
+      }
       if (key === 'play') { const go = R.net !== 'play'; this._send(go ? '>NS9A' : '>NS9B', key); this._changed({ net: go ? 'play' : 'pause' }, 3000); }
       else { this._send(NETP[key], key); this._changed({}, 3000); }
       return;
