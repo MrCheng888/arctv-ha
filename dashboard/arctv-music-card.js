@@ -1,9 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.5.0, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.6.0, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const HOLD_MS = 500;   // питание — удержанием: и включить, и выключить
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
 const DIRECT = '/goform/formiPhoneAppDirect.xml?';
@@ -12,13 +12,20 @@ const SOURCES = {
   radio: ['Internet Radio'], usb: ['Front USB', 'Rear USB'], server: ['Music Server'], tuner: ['Tuner'], analog: ['Analog In'],
   optical: ['Optical In 1', 'Optical In 2'], cd: ['CD'], bluetooth: ['Bluetooth'],
 };
-const ALIAS = { 'Media Server': 'Music Server' };   // так аппарат называет выбранный источник
+// Источник называет сам аппарат (GetSourceStatus) или HA — по-разному; слева их имена, справа наше
+const NAMES = {
+  'Media Server': 'Music Server', USB: 'Front USB', FRONTUSB: 'Front USB', USB2: 'Rear USB', REARUSB: 'Rear USB', TUNER: 'Tuner', ANALOGIN: 'Analog In',
+  DIGITALIN1: 'Optical In 1', DIGITALIN2: 'Optical In 2', BLUETOOTH: 'Bluetooth', SpotifyConnect: 'Spotify',
+};
+const TITLES = {
+  'Internet Radio': 'Интернет-радио', 'Front USB': 'USB спереди', 'Rear USB': 'USB сзади', 'Music Server': 'Сервер', Tuner: 'Тюнер', 'Analog In': 'Аналоговый вход',
+  'Optical In 1': 'Оптика 1', 'Optical In 2': 'Оптика 2', Favorites: 'Избранное',
+};
 // Команды M-CR611, проверены на аппарате 26.12.2026. Список — каждое нажатие шлёт следующую. Нет команды — кнопка скажет об этом
-const NET = '/goform/formiPhoneAppNetAudioCommand.xml?';
 const cd = (p, v) => '<cmd id="3"><name>SetBuildInCDControl</name><list><param name="' + p + '">' + v + '</param></list></cmd>';
 const set = (name, v) => '<cmd id="1">' + name + '</cmd><value>' + v + '</value>';
 const COMMANDS = {
-  up: NET + 'CurUp', down: NET + 'CurDown', left: NET + 'CurLeft', right: NET + 'CurRight', enter: NET + 'CurEnter', back: NET + 'CurLeft',
+  up: '>NS90', down: '>NS91', left: '>NS92', right: '>NS93', enter: '>NS94', back: '>NS92',
   eject: cd('other', 1), plus10: cd('tenkey', 10), clear: cd('tenkey', 11),
   dimmer: [3, 2, 1, 0, 4].map((v) => set('SetDimmer', v)), speaker: [1, 2, 3].map((v) => set('SetSpAB', v)),
 };
@@ -27,6 +34,9 @@ COMMANDS.sleep = ['>SLP030', '>SLP060', '>SLP090', '>SLPOFF'];
 const SLEEP = ['Сон через 30 минут', 'Сон через час', 'Сон через полтора часа', 'Сон отключён'];
 // CD — свой набор команд: общие ⏮ ⏯ ⏹ ⏭ Home Assistant диск не слышит
 const DISC = { prev: '>BDSKIP -', next: '>BDSKIP +', stop: '>BDSTOP', shuffle: '>BDRANDOM', repeat: '>BDREPEAT' };
+// Музыка по сети и USB: ⏮ ⏭ через HA аппарат пропускает
+const NETP = { prev: '>NS9E', next: '>NS9D', stop: '>NS9C' };
+const NETS = ['Internet Radio', 'Music Server', 'Front USB', 'Rear USB', 'Favorites'];
 for (let i = 0; i < 10; i++) COMMANDS['n' + i] = cd('tenkey', i);
 const SPK = { 1: 'A', 2: 'B', 3: 'A + B' };
 const PLAY = { prev: 'media_previous_track', play: 'media_play_pause', stop: 'media_stop', next: 'media_next_track' };
@@ -126,10 +136,13 @@ class ArcTVMusicCard extends HTMLElement {
         Object.assign(this._real, { vol: num(p[0], 'dispvalue'), mute: /<mute>\s*on/i.test(p[1]), spk: num(p[2], 'value'), dim: num(p[3], 'value'), bass: num(p[4], 'bassboost') });
         this._update();
       }
-      const s = this._state(d.media_player);
-      if (s && s.attributes.source === 'CD') {
-        const q = await ask(['GetCDStatus']);
-        if (q) { Object.assign(this._real, { disc: (/<playstatus>\s*(\w+)/.exec(q[0]) || [])[1] || '', track: num(q[0], 'trackno') }); this._update(); }
+      const q = p && await ask(['GetSourceStatus', 'GetCDStatus', 'GetNetAudioStatus']);
+      if (q) {
+        const one = (x, re) => { const m = re.exec(x); if (!m) return ''; const t = document.createElement('textarea'); t.innerHTML = m[1].replace(/&amp;/g, '&'); return t.value.trim(); };
+        const name = one(q[0], /<source>([^<]*)/), net = (id) => one(q[2], new RegExp('id="' + id + '"[^>]*>([^<]*)'));
+        Object.assign(this._real, { src: NAMES[name] || name, disc: one(q[1], /<playstatus>\s*(\w+)/), track: num(q[1], 'trackno'),
+          net: one(q[2], /<playstatus>([^<]*)/).toLowerCase(), title: net('track'), artist: net('artist'), album: net('album') });
+        this._update();
       }
     } catch (e) { /* не ответил — оставить как было */ }
     this._reading = false;
@@ -251,8 +264,8 @@ class ArcTVMusicCard extends HTMLElement {
     if (this._devs) [...this._devs.children].forEach((b, i) => { b.className = i === this._cur ? 'sel' : ''; b.setAttribute('aria-pressed', String(i === this._cur)); });
     this._name.textContent = d.name;
     this._foot.textContent = d.label || ''; this._foot.style.display = d.label ? '' : 'none';
-    const src = on ? ALIAS[a.source] || a.source || '' : '';
-    if (on && (!this._was || this._src !== a.source)) { this._was = true; this._src = a.source; this._real.disc = ''; clearTimeout(this._readS); this._readS = setTimeout(() => this._read(), 300); }   // включили или сменили источник else if (!on) { this._was = false; this._real = {}; }
+    if (on && (!this._was || this._src !== a.source)) { this._was = true; this._src = a.source; clearTimeout(this._readS); this._readS = setTimeout(() => this._read(), 300); } else if (!on) { this._was = false; this._real = {}; }
+    const src = on ? this._source(a) : '';
     const lv = this._real.vol !== undefined ? this._real.vol : a.volume_level != null ? Math.round(a.volume_level * 100) : null, muted = on && this._muted(), spk = this._real.spk;
     const R = this._real, disc = src === 'CD' && R.disc ? { PLAY: R.track ? 'трек ' + R.track : 'играет', PAUSE: 'пауза', STOP: 'стоп' }[R.disc] || '' : '';
     const vol = on && lv != null ? muted ? 'без звука' : 'громкость ' + lv : '';
@@ -261,14 +274,15 @@ class ArcTVMusicCard extends HTMLElement {
     [1, 2].forEach((x) => this._spkAB[x - 1].classList.toggle('lit', spk === x || spk === 3));   // рабочие колонки светятся
     this._spkBtn.setAttribute('aria-label', 'Колонки' + (SPK[spk] ? ', включены ' + SPK[spk] : ' A / B'));
     this._info.className = this._msg ? 'err' : '';
-    this._info.textContent = this._msg || (!s || s.state === 'unavailable' ? 'нет связи' : on ? [src, disc, vol].filter(Boolean).join(' · ') || 'включён' : 'выключен');
+    this._info.textContent = this._msg || (!s || s.state === 'unavailable' ? 'нет связи' : on ? [TITLES[src] || src, disc, vol].filter(Boolean).join(' · ') || 'включён' : 'выключен');
 
-    const act = this._active(), p = this._state(act), pa = (p && p.attributes) || {}, show = this._busy(act) && !!pa.media_title;
+    const act = this._active(), p = this._state(act), pa = (p && p.attributes) || {}, mine = act !== d.player && NETS.includes(src) && ['play', 'pause'].includes(R.net) && !!R.title, show = mine || (this._busy(act) && !!pa.media_title && (act === d.player || !d.app));
     this._scr.hidden = !show;
     if (show) {
-      const who = act === d.player ? (pa.media_album_name || '').trim() || 'Музыка из HA' : src;
-      [who + (p.state === 'paused' ? ' · пауза' : ''), pa.media_title, pa.media_artist || ''].forEach((t, i) => { this._lines[i].textContent = t; });
-      const pic = pa.entity_picture_local || pa.entity_picture || '';
+      const m = mine ? { t: R.title, a: R.artist, who: R.album || TITLES[src] || src, paused: R.net === 'pause' } : null;
+      const who = act === d.player ? (pa.media_album_name || '').trim() || 'Музыка из HA' : TITLES[src] || src;
+      (m ? [m.who + (m.paused ? ' · пауза' : ''), m.t, m.a] : [who + (p.state === 'paused' ? ' · пауза' : ''), pa.media_title, pa.media_artist || '']).forEach((t, i) => { this._lines[i].textContent = t; });
+      const pic = m ? '' : pa.entity_picture_local || pa.entity_picture || '';
       if (pic !== this._pic) {
         this._pic = pic;
         this._cover.textContent = '';
@@ -281,6 +295,7 @@ class ArcTVMusicCard extends HTMLElement {
     this._power.setAttribute('aria-label', (on ? 'Выключить' : 'Включить') + ': удерживать полсекунды');
   }
 
+  _source(a) { const x = this._real.src || a.source || ''; return NAMES[x] || x; }
   _muted() { const s = this._state(this._dev.media_player); return this._real.mute !== undefined ? this._real.mute : !!(s && s.attributes.is_volume_muted); }
   _sources(key) { const x = (this._dev.sources || {})[key]; return x ? [].concat(x) : SOURCES[key]; }
 
@@ -295,9 +310,19 @@ class ArcTVMusicCard extends HTMLElement {
       this._send(set('SetSpAB', v), key); this._changed({ spk: v });
       return;
     }
-    if (a.source === 'CD' && d.telnet && !own && (DISC[key] || key === 'play')) {
+    const src = this._source(a);
+    if (src === 'CD' && d.telnet && !own && (DISC[key] || key === 'play')) {
       if (key === 'play') { const go = R.disc !== 'PLAY'; this._send(go ? '>BDPLAY' : '>BDPAUSE', key); this._changed({ disc: go ? 'PLAY' : 'PAUSE' }, 2500); }
       else { this._send(DISC[key], key); this._changed({}, 2500); }
+      return;
+    }
+    if (NETS.includes(src) && d.telnet && !own && (NETP[key] || key === 'play')) {
+      if (key === 'play') { const go = R.net !== 'play'; this._send(go ? '>NS9A' : '>NS9B', key); this._changed({ net: go ? 'play' : 'pause' }, 3000); }
+      else { this._send(NETP[key], key); this._changed({}, 3000); }
+      return;
+    }
+    if (key === 'server' && d.telnet) {   // источник «Music Server» через HA не включается
+      this._send('>SISERVER', key); this._changed({ src: 'Music Server', title: '' }, 4000);
       return;
     }
     if (key === 'tone' && d.telnet) {
@@ -312,8 +337,8 @@ class ArcTVMusicCard extends HTMLElement {
       return;
     }
     if (SOURCES[key]) {
-      const list = this._sources(key), i = list.indexOf(a.source);
-      this._call('media_player', 'select_source', { entity_id: id, source: list[(i + 1) % list.length] });
+      const list = this._sources(key), to = list[(list.indexOf(src) + 1) % list.length];   // тот же ещё раз — второй вход
+      this._call('media_player', 'select_source', { entity_id: id, source: to }); this._changed({ src: to, title: '' }, 4000);
     } else if (PLAY[key]) this._call('media_player', PLAY[key], { entity_id: this._active() });
     else if (key === 'volup' || key === 'voldown') this._call('media_player', key === 'volup' ? 'volume_up' : 'volume_down', { entity_id: id }),
       this._changed(R.vol === undefined ? {} : { vol: Math.max(0, R.vol + (key === 'volup' ? 1 : -1)) });
