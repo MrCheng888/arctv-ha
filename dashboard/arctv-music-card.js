@@ -1,7 +1,7 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.0.0, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.0.1, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — denonavr.get_command.
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const HOLD_MS = 1000;
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
 const DIRECT = '/goform/formiPhoneAppDirect.xml?';
@@ -21,6 +21,7 @@ const n = (d, sub) => ({ key: d === '+10' ? 'plus10' : 'n' + d, text: d, sub, la
 
 const CSS = `
 :host{display:block}
+@media (max-width:700px){:host{padding-top:28px}}
 ha-card{max-width:300px;margin:0 auto;padding:18px 18px 24px;border:1px solid #0a0a0b;border-radius:26px 26px 40px 40px;box-sizing:border-box;color:#f2f2f2;display:flex;flex-direction:column;gap:9px;user-select:none;-webkit-user-select:none;
 background:linear-gradient(90deg,rgba(0,0,0,.75),rgba(255,255,255,.07) 5%,rgba(255,255,255,0) 14%,rgba(255,255,255,0) 86%,rgba(255,255,255,.05) 95%,rgba(0,0,0,.8)),repeating-linear-gradient(0deg,rgba(255,255,255,.012) 0 1px,rgba(0,0,0,.02) 1px 2px),linear-gradient(#2b2d31,#1d1f22 40%,#17181b);
 box-shadow:inset 0 1px 0 #6a6e74,inset 0 -2px 3px #000,0 6px 14px rgba(0,0,0,.6)}
