@@ -125,6 +125,7 @@
    "media_player": "media_player.marantz_m_cr611",
    "player": "media_player.marantz_m_cr611_3",
    "app": "rest_command.marantz_command",
+   "telnet": "shell_command.marantz_telnet",
    "commands": {}
   }
  ]
@@ -144,8 +145,15 @@ rest_command:
     payload: '<?xml version="1.0" encoding="utf-8" ?><tx>{{ body }}</tx>'
 ```
 
+- `telnet` — служба для команд порта 23 (CD, сон, часы, бас). Скрипт `marantz_telnet.py` — в `/config/includes/scripts/`:
+
+```yaml
+shell_command:
+  marantz_telnet: "python3 /config/includes/scripts/marantz_telnet.py АДРЕС_MARANTZ {{ cmd }}"
+```
+
 - `commands` — своя команда для кнопки: `"sleep": "SLP030"`; пустая строка — кнопка отключена. Начинается с `/` — полный адрес запроса,
-  с `<` — XML через `app`; список — каждое нажатие шлёт следующую.
+  с `<` — XML через `app`, с `>` — telnet; список — каждое нажатие шлёт следующую.
   Имена кнопок: eject, sleep, clock, speaker, volab, favadd, fav, tone, queue, option, up, down, left, right, enter, back, setup, n0–n9, plus10,
   clear, shuffle, repeat, dimmer, info, а также источники (radio, usb, server, tuner, analog, optical, cd, bluetooth) и prev, play, stop, next.
 - `sources` — другие имена источников: `"optical": ["Optical In 1"]`. Несколько имён — каждое нажатие выбирает следующее.
