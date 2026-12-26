@@ -112,8 +112,8 @@
 
 ## Пульт для музыки — `arctv-music-card.js`
 
-Карточка `custom:arctv-music-card` 1.0.1: питание (выключить — держать секунду), источники, громкость, ⏮ ⏯ ⏹ ⏭, стрелки, цифры. Экранчик
-появляется, когда известно, что играет. Файл — `/config/www/arctv-music-card.js`, ресурс `/local/arctv-music-card.js?v=1.0.1`.
+Карточка `custom:arctv-music-card` 1.1.0: питание (выключить — держать секунду), источники, громкость, ⏮ ⏯ ⏹ ⏭, стрелки, цифры. Экранчик
+появляется, когда известно, что играет. Файл — `/config/www/arctv-music-card.js`, ресурс `/local/arctv-music-card.js?v=1.1.0`.
 
 ```json
 {
@@ -124,6 +124,7 @@
    "label": "Marantz",
    "media_player": "media_player.marantz_m_cr611",
    "player": "media_player.marantz_m_cr611_3",
+   "app": "rest_command.marantz_command",
    "commands": {}
   }
  ]
@@ -131,7 +132,20 @@
 ```
 
 - `media_player` — плеер интеграции Denon AVR; `player` — тот же аппарат в Music Assistant (название, обложка, ⏮ ⏭ для музыки из HA).
-- `commands` — своя команда для кнопки: `"sleep": "SLP030"`; пустая строка — кнопка отключена. Начинается с `/` — полный адрес запроса.
+- `app` — служба для команд XML (лоток, цифры, яркость, колонки). В `configuration.yaml` или пакете:
+
+```yaml
+rest_command:
+  marantz_command:
+    url: "http://АДРЕС_MARANTZ/goform/{{ page }}"
+    method: post
+    content_type: text/xml
+    timeout: 5
+    payload: '<?xml version="1.0" encoding="utf-8" ?><tx>{{ body }}</tx>'
+```
+
+- `commands` — своя команда для кнопки: `"sleep": "SLP030"`; пустая строка — кнопка отключена. Начинается с `/` — полный адрес запроса,
+  с `<` — XML через `app`; список — каждое нажатие шлёт следующую.
   Имена кнопок: eject, sleep, clock, speaker, volab, favadd, fav, tone, queue, option, up, down, left, right, enter, back, setup, n0–n9, plus10,
   clear, shuffle, repeat, dimmer, info, а также источники (radio, usb, server, tuner, analog, optical, cd, bluetooth) и prev, play, stop, next.
 - `sources` — другие имена источников: `"optical": ["Optical In 1"]`. Несколько имён — каждое нажатие выбирает следующее.

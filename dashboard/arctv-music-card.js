@@ -1,7 +1,8 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.0.1, 26.12.2026). Пара к arctv-remote-card.
-// Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — denonavr.get_command.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.1.0, 26.12.2026). Пара к arctv-remote-card.
+// Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
+// аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.0.1';
+const VERSION = '1.1.0';
 const HOLD_MS = 1000;
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
 const DIRECT = '/goform/formiPhoneAppDirect.xml?';
@@ -10,11 +11,17 @@ const SOURCES = {
   radio: ['Internet Radio'], usb: ['Front USB', 'Rear USB'], server: ['Music Server'], tuner: ['Tuner'], analog: ['Analog In'],
   optical: ['Optical In 1', 'Optical In 2'], cd: ['CD'], bluetooth: ['Bluetooth'],
 };
-// Общие команды Denon / Marantz; на самом аппарате не проверены. Нет команды — кнопка скажет об этом
+const ALIAS = { 'Media Server': 'Music Server' };   // так аппарат называет выбранный источник
+// Команды M-CR611, проверены на аппарате 26.12.2026. Список — каждое нажатие шлёт следующую. Нет команды — кнопка скажет об этом
+const NET = '/goform/formiPhoneAppNetAudioCommand.xml?';
+const cd = (p, v) => '<cmd id="3"><name>SetBuildInCDControl</name><list><param name="' + p + '">' + v + '</param></list></cmd>';
+const set = (name, v) => '<cmd id="1">' + name + '</cmd><value>' + v + '</value>';
 const COMMANDS = {
-  up: 'MNCUP', down: 'MNCDN', left: 'MNCLT', right: 'MNCRT', enter: 'MNENT', back: 'MNRTN', setup: 'MNMEN ON', option: 'MNOPT', info: 'MNINF',
-  sleep: 'SLP030', dimmer: 'DIM SEL',
+  up: NET + 'CurUp', down: NET + 'CurDown', left: NET + 'CurLeft', right: NET + 'CurRight', enter: NET + 'CurEnter', back: NET + 'CurLeft',
+  eject: cd('other', 1), plus10: cd('tenkey', 10), clear: cd('tenkey', 11),
+  dimmer: [3, 2, 1, 0, 4].map((v) => set('SetDimmer', v)), speaker: [1, 3, 2].map((v) => set('SetSpAB', v)),
 };
+for (let i = 0; i < 10; i++) COMMANDS['n' + i] = cd('tenkey', i);
 const PLAY = { prev: 'media_previous_track', play: 'media_play_pause', stop: 'media_stop', next: 'media_next_track' };
 const k = (key, icon, text, label, cls) => ({ key, icon, text, label, cls });
 const n = (d, sub) => ({ key: d === '+10' ? 'plus10' : 'n' + d, text: d, sub, label: 'Цифра ' + d });
@@ -199,7 +206,7 @@ class ArcTVMusicCard extends HTMLElement {
     if (this._devs) [...this._devs.children].forEach((b, i) => { b.className = i === this._cur ? 'sel' : ''; b.setAttribute('aria-pressed', String(i === this._cur)); });
     this._name.textContent = d.name;
     this._foot.textContent = d.label || ''; this._foot.style.display = d.label ? '' : 'none';
-    const src = on ? a.source || '' : '';
+    const src = on ? ALIAS[a.source] || a.source || '' : '';
     const vol = on && a.volume_level != null ? 'громкость ' + Math.round(a.volume_level * 100) + (a.is_volume_muted ? ', без звука' : '') : '';
     this._info.className = this._msg ? 'err' : '';
     this._info.textContent = this._msg || (!s || s.state === 'unavailable' ? 'нет связи' : on ? [src, vol].filter(Boolean).join(' · ') || 'включён' : 'выключен');
@@ -228,7 +235,7 @@ class ArcTVMusicCard extends HTMLElement {
     const d = this._dev, id = d.media_player, s = this._state(id), a = (s && s.attributes) || {}, own = this._busy(d.player);
     const cmd = d.commands && key in d.commands ? d.commands[key] : undefined;   // настройка важнее встроенного
     if (!this._isOn() && !(own && PLAY[key])) { this._say((d.label || d.name) + ' выключен'); return; }
-    if (cmd) { this._send(cmd); return; }
+    if (cmd) { this._send(cmd, key); return; }
     if (SOURCES[key]) {
       const list = this._sources(key), i = list.indexOf(a.source);
       this._call('media_player', 'select_source', { entity_id: id, source: list[(i + 1) % list.length] });
@@ -239,13 +246,19 @@ class ArcTVMusicCard extends HTMLElement {
     else if (own && key === 'repeat') {
       const r = ['off', 'all', 'one'];
       this._call('media_player', 'repeat_set', { entity_id: d.player, repeat: r[(r.indexOf(this._state(d.player).attributes.repeat) + 1) % 3] });
-    } else if (COMMANDS[key] && cmd === undefined) this._send(COMMANDS[key]);
+    } else if (COMMANDS[key] && cmd === undefined) this._send(COMMANDS[key], key);
     else this._say('Команда для этой кнопки ещё не подобрана');
   }
 
-  _send(cmd) {
+  _send(cmd, key) {
+    const d = this._dev;
+    if (Array.isArray(cmd)) { const at = this._at || (this._at = {}), i = d.media_player + key; at[i] = ((at[i] === undefined ? -1 : at[i]) + 1) % cmd.length; cmd = cmd[at[i]]; }
     const x = String(cmd);
-    this._call('denonavr', 'get_command', { entity_id: this._dev.media_player, command: x[0] === '/' ? x : DIRECT + encodeURIComponent(x) });
+    if (x[0] === '<') {
+      if (!d.app) { this._say('Для этой кнопки нужна служба app в настройке карточки'); return; }
+      const [dom, srv] = d.app.split('.');
+      this._call(dom, srv, { page: x.includes('<name>') ? 'AppCommand0300.xml' : 'AppCommand.xml', body: x });
+    } else this._call('denonavr', 'get_command', { entity_id: d.media_player, command: x[0] === '/' ? x : DIRECT + encodeURIComponent(x) });
   }
 
   _holdStart() {
