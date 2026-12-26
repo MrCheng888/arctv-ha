@@ -8,7 +8,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
-from .const import CONF_KEY, CONF_URL, DOMAIN, SERVER_ID
+from .const import CONF_KEY, CONF_LAMPA_TVS, CONF_URL, DOMAIN, SERVER_ID
 from .coordinator import ArcTVApi, ArcTVCoordinator
 from .watch import WatchLog
 
@@ -60,6 +60,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry) -> boo
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     coordinator.power = dict(entry.options.get("power") or {})   # 1.1.1: питание ТВ — объект другой интеграции
+    # 1.4.0: телевизоры только с Lampa — в общем списке голосовых команд, питание — сам выбранный объект
+    from .intents import lampa_tv_id
+    coordinator.lampa_tvs = {lampa_tv_id(e): e for e in entry.options.get(CONF_LAMPA_TVS) or [] if e not in coordinator.power.values()}
+    coordinator.power.update(coordinator.lampa_tvs)
+    from .lampa import async_setup_lampa   # 1.3.0: поиск в Lampa; до сущностей — плееру Lampa нужен список телевизоров
+    await async_setup_lampa(hass)
     entry.async_on_unload(entry.add_update_listener(_options_changed))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -70,7 +76,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry) -> boo
         data = coordinator.data or {}
         if not coordinator.last_update_success or not isinstance(data.get("tvs"), list):
             return
-        ids = {t["id"] for t in data["tvs"]}
+        ids = {t["id"] for t in data["tvs"]} | set(coordinator.lampa_tvs)
         devreg = dr.async_get(hass)
         for device in dr.async_entries_for_config_entry(devreg, entry.entry_id):
             tv = _tv_id(device)
@@ -121,8 +127,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry) -> boo
     from homeassistant.helpers.event import async_call_later, async_track_time_interval
     from .intents import SentencesWriter, async_setup_intents
     async_setup_intents(hass)
-    from .lampa import async_setup_lampa   # 1.3.0: поиск в Lampa с телефона и голосом
-    await async_setup_lampa(hass)
     writer = SentencesWriter(hass)
 
     async def _sentences(_now=None) -> None:

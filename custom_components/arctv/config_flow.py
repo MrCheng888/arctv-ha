@@ -11,7 +11,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.core import callback
 from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
 
-from .const import CONF_KEY, CONF_URL, DEFAULT_URL, DOMAIN
+from .const import CONF_KEY, CONF_LAMPA_TVS, CONF_URL, DEFAULT_URL, DOMAIN
 from .coordinator import ArcTVApi, ArcTVError
 
 
@@ -60,10 +60,13 @@ class ArcTVOptionsFlow(OptionsFlow):
         cur = dict(entry.options.get("power") or {})
         if user_input is not None:
             power = {tid: user_input[n] for tid, n in names.items() if user_input.get(n)}
-            return self.async_create_entry(data={**entry.options, "power": power})
+            return self.async_create_entry(data={**entry.options, "power": power, CONF_LAMPA_TVS: user_input.get(CONF_LAMPA_TVS) or []})
         fields: dict[Any, Any] = {}
         for tid, n in names.items():
             fields[vol.Optional(n, description={"suggested_value": cur.get(tid)})] = EntitySelector(
                 EntitySelectorConfig(domain="media_player")
             )
+        fields[vol.Optional(CONF_LAMPA_TVS, description={"suggested_value": entry.options.get(CONF_LAMPA_TVS) or []})] = EntitySelector(
+            EntitySelectorConfig(domain="media_player", multiple=True)
+        )
         return self.async_show_form(step_id="init", data_schema=vol.Schema(fields))

@@ -1,4 +1,4 @@
-"""ArcTV: поиск в Lampa с телефона и голосом (1.3.0).
+"""ArcTV: Lampa — поиск с телефона и голосом (1.3.0), что идёт и управление (1.4.0).
 
 Решено пользователем 26.12:
 - на телевизоре в Lampa стоит маленький плагин (lampa.js, его отдаёт HA: http://<HA>:8123/arctv/lampa.js). Пока Lampa на
@@ -9,7 +9,11 @@
 - «есть Lampa» — признак телевизора: Tizen с настроенным питанием или любой, где плагин хоть раз отозвался.
 
 Телевизор узнаём по IP (адрес у интеграции Samsung): текст запроса получает только он. Плагин — только домашней сети.
-Состояния: turning_on, opening → opened | busy | tv_off | no_plugin | manual | cancelled | error.
+1.4.0 (решено пользователем 26.12): плагин сообщает состояние плеера (POST /arctv/lampa/state) и выполняет команды
+(pause, play, seek, seekby, next, prev, stop — тем же долгим опросом); плеер в HA — lampa_player.py. Новый телевизор:
+плагин с тем же адресом; без ArcTV — выбрать его в «Настроить» (lampa_tvs). Комнаты в код не вписаны.
+
+Состояния поиска: turning_on, opening → opened | busy | tv_off | no_plugin | manual | cancelled | error.
 """
 from __future__ import annotations
 
@@ -34,7 +38,7 @@ from .const import DOMAIN
 from .tvapps import OFF, app_ids, find_id, host_of, visible
 
 _LOGGER = logging.getLogger(__name__)
-VERSION = "1.0.0"          # версия плагина
+VERSION = "1.1.0"          # версия плагина
 KEY = DOMAIN + "_lampa"
 LIFE = 120                 # с, срок запроса
 ON_WAIT = 60               # с, ждём включения
@@ -93,6 +97,12 @@ class Slot:
         self.wake = asyncio.Event()
         self.waiting = 0
         self.seen = 0.0
+        self.hidden = False               # Lampa свёрнута
+        self.ver = ""                     # версия плагина на телевизоре
+        self.play: dict = {}              # что идёт: st, t, s, e, pos, dur, at …
+        self.cmds: list[dict] = []        # команды, ещё не отданные плагину
+        self.acks: dict[str, asyncio.Future] = {}
+        self.timer: Any = None
 
 
 class LampaHub:
@@ -101,6 +111,8 @@ class LampaHub:
         self.slots: dict[str, Slot] = {}
         self.known: set[str] = set()     # где плагин отзывался
         self._store: Any = None
+        self.on_new: list[Callable[[str], None]] = []            # плагин отозвался впервые
+        self._subs: dict[str, list[Callable[[], None]]] = {}     # изменилось состояние
 
     async def load(self) -> None:
         from homeassistant.helpers.storage import Store
@@ -153,6 +165,10 @@ class LampaHub:
         s.req = s.task = None
 
     def _connected(self, s: Slot) -> bool:
+        return not s.hidden and self._recent(s)
+
+    @staticmethod
+    def _recent(s: Slot) -> bool:
         return s.waiting > 0 or time.monotonic() - s.seen < 4
 
     async def _open(self, c: Any, tv: dict) -> bool:
@@ -272,21 +288,118 @@ class LampaHub:
         req.offer = True
         s.wake.set()
 
+    # ----- что идёт (1.4.0) -----
+    def listen(self, tv_id: str, cb: Callable[[], None]) -> Callable[[], None]:
+        self._subs.setdefault(tv_id, []).append(cb)
+        return lambda: self._subs[tv_id].remove(cb)
+
+    def _changed(self, tv_id: str) -> None:
+        for cb in list(self._subs.get(tv_id, [])):
+            cb()
+
+    def connected(self, tv_id: str) -> bool:
+        """Lampa на экране (плагин на связи и не свёрнут; между опросами — запас 10 с)."""
+        s = self.slots.get(tv_id)
+        return bool(s) and not s.hidden and (s.waiting > 0 or time.monotonic() - s.seen < 10)
+
+    def playing(self, tv_id: str) -> dict:
+        """Что идёт: {} — ничего. pos — место сейчас."""
+        s = self.slots.get(tv_id)
+        p = s.play if s else {}
+        if not self.connected(tv_id) or p.get("st") not in ("playing", "paused"):
+            return {}
+        pos = p["pos"] + (time.monotonic() - p["at"] if p["st"] == "playing" else 0)
+        return {**p, "pos": int(min(pos, p["dur"]) if p["dur"] else pos)}
+
+    def on_screen(self, tv: dict) -> bool:
+        """Команды «пауза», «назад» и т. п. — Lampa, а не ArcTV? Решает то, что на экране."""
+        if not self.connected(tv["id"]):
+            return False
+        if not tv.get("online"):
+            return True
+        from .intents import _entity   # оба на связи (только что переключили) — по списку «Аpps»
+        ent = _entity(self.hass, tv["id"], "apps", "select")
+        st = self.hass.states.get(ent) if ent else None
+        if st and st.state.lower() == "lampa":
+            return True
+        return bool(self.playing(tv["id"])) and not (st and "кинозал" in st.state.lower())
+
+    def state(self, tv_id: str, data: dict) -> None:
+        """Плагин сообщил состояние плеера."""
+        def _n(k: str) -> int:
+            v = data.get(k)
+            return int(v) if isinstance(v, (int, float)) and 0 < v < 10**6 else 0
+        s = self.slot(tv_id)
+        st = data.get("st")
+        s.hidden = st == "hidden"
+        if not s.hidden:
+            s.seen = time.monotonic()
+        if st in ("playing", "paused"):
+            img = str(data.get("img") or "").split("?")[0]   # без параметров: Lampa кладёт туда почту аккаунта
+            s.play = {"st": st, "t": str(data.get("t") or "")[:200].strip(), "s": _n("s"), "e": _n("e"), "pos": _n("pos"), "dur": _n("dur"),
+                      "next": bool(data.get("next")), "prev": bool(data.get("prev")), "at": time.monotonic(),
+                      "img": img if re.match(r"^https?://(?!\d+\.\d+\.\d+\.\d+)[\w-]+(\.[\w-]+)*\.(?!local|lan|home|internal)[a-z]{2,}(:\d+)?/", img, re.I) and len(img) < 500 else ""}
+        else:
+            s.play = {}
+        self._later(tv_id)
+        self._changed(tv_id)
+
+    def _later(self, tv_id: str) -> None:
+        """Плагин замолчал (телевизор выключили) — через 11 с показать это."""
+        s = self.slot(tv_id)
+        if s.timer:
+            s.timer.cancel()
+
+        def _check() -> None:
+            s.timer = None
+            self._changed(tv_id)
+        s.timer = self.hass.loop.call_later(11, _check)
+
+    async def command(self, tv_id: str, cmd: str, value: float | None = None) -> str:
+        """Команда плееру Lampa: ok | no (нельзя) | idle (ничего не идёт) | error | timeout."""
+        if not self.connected(tv_id):
+            return "timeout"
+        s = self.slot(tv_id)
+        rid = os.urandom(6).hex()
+        fut = s.acks[rid] = self.hass.loop.create_future()
+        item = {"id": rid, "cmd": cmd, "v": value}
+        s.cmds.append(item)
+        s.wake.set()
+        try:
+            return await asyncio.wait_for(fut, 6)
+        except TimeoutError:
+            return "timeout"
+        finally:
+            s.acks.pop(rid, None)
+            if item in s.cmds:
+                s.cmds.remove(item)   # не дошла — позже сама не сработает
+
     # ----- плагин -----
     def _give(self, s: Slot) -> dict | None:
+        if s.cmds:
+            return s.cmds.pop(0)
         r = s.req
         if not r or not r.offer or r.done.is_set() or time.monotonic() - r.sent_at < 1:
             return None
         r.sent_at = time.monotonic()
         return {"id": r.id, "q": r.query, "force": r.force}
 
-    async def poll(self, tv_id: str) -> dict:
+    async def poll(self, tv_id: str, ver: str = "") -> dict:
         s = self.slot(tv_id)
+        was = self.connected(tv_id)
+        s.hidden, s.ver = False, ver[:20]
         if tv_id not in self.known:
             self.known.add(tv_id)
             if self._store:
                 self._store.async_delay_save(lambda: {"tvs": sorted(self.known)}, 5)
+            for cb in list(self.on_new):
+                cb(tv_id)
         s.waiting += 1
+        if s.timer:
+            s.timer.cancel()
+            s.timer = None
+        if not was:
+            self._changed(tv_id)
         end = time.monotonic() + HOLD
         try:
             while True:
@@ -302,10 +415,16 @@ class LampaHub:
         finally:
             s.waiting -= 1
             s.seen = time.monotonic()
+            if not s.waiting:
+                self._later(tv_id)
 
     def ack(self, tv_id: str, rid: str, state: str) -> None:
         s = self.slot(tv_id)
         s.seen = time.monotonic()
+        fut = s.acks.get(rid)
+        if fut and not fut.done():
+            fut.set_result(state if state in ("ok", "no", "idle") else "error")
+            return
         if s.req and s.req.id == rid and state in ("opened", "busy", "error"):
             s.req.set(state)
 
@@ -356,7 +475,7 @@ class LampaJsView(HomeAssistantView):
 
 
 class LampaPollView(HomeAssistantView):
-    url = "/arctv/lampa/{what:poll|ack}"
+    url = "/arctv/lampa/{what:poll|ack|state}"
     name = "arctv:lampa_poll"
     requires_auth = False
 
@@ -370,8 +489,24 @@ class LampaPollView(HomeAssistantView):
             hub.ack(tv_id, request.query.get("id", ""), request.query.get("s", ""))
             out: dict = {}
         else:
-            out = await hub.poll(tv_id)
+            out = await hub.poll(tv_id, request.query.get("v", ""))
         return web.Response(text=json.dumps(out, ensure_ascii=False), content_type="application/json", charset="utf-8", headers=HEADERS)
+
+    async def post(self, request: web.Request, what: str) -> web.Response:
+        hub: LampaHub = request.app["hass"].data[KEY]
+        tv = hub.by_ip(request.remote)
+        if not tv or what != "state":
+            return web.Response(status=404, headers=HEADERS)
+        if (request.content_length or 0) > 8192:
+            return web.Response(status=413, headers=HEADERS)
+        try:
+            data = json.loads(await request.text())
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return web.Response(status=400, headers=HEADERS)
+        hub.state(tv[1]["id"], data)
+        return web.Response(text="{}", content_type="application/json", headers=HEADERS)
 
 
 # ----- пульт в телефоне -----

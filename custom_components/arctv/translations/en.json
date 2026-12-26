@@ -152,7 +152,13 @@
     "step": {
       "init": {
         "title": "TV power",
-        "description": "Pick each TV's entity from the Samsung Smart TV integration to get Turn on / Turn off and volume on the ArcTV media player (commands go to that entity). Empty — none."
+        "description": "Pick each TV's entity from the Samsung Smart TV integration to get Turn on / Turn off and volume on the ArcTV media player (commands go to that entity). Empty — none.",
+        "data": {
+          "lampa_tvs": "TVs with Lampa only"
+        },
+        "data_description": {
+          "lampa_tvs": "No ArcTV app, but Lampa with the ArcTV plugin. Pick the TV entity; the room comes from its area."
+        }
       }
     }
   }

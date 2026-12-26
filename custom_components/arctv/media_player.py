@@ -53,6 +53,8 @@ DAYS = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"]
 async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     c = entry.runtime_data
     add_tvs_when_new(entry, c, async_add_entities, lambda tv: [ArcTVPlayer(c, tv)])
+    from .lampa_player import setup_lampa_players   # 1.4.0: плеер Lampa
+    setup_lampa_players(hass, entry, async_add_entities)
 
 
 def _pad_square(data: bytes, size: int = 256, fill: float = 0.72) -> bytes:

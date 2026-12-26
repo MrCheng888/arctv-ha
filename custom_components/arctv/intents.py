@@ -95,7 +95,15 @@ def _tvs(hass: HomeAssistant) -> list[tuple[Any, dict]]:
     for c in _coordinators(hass):
         for t in (c.data or {}).get("tvs", []):
             out.append((c, t))
+        for tid, ent in (getattr(c, "lampa_tvs", None) or {}).items():   # 1.4.0: телевизоры только с Lampa
+            st = hass.states.get(ent)
+            name = _area_name_of(hass, ent) or (st.name if st else "") or ent.split(".", 1)[-1]
+            out.append((c, {"id": tid, "name": name, "online": False, "ver": "lampa", "only_lampa": True}))
     return out
+
+
+def lampa_tv_id(entity_id: str) -> str:
+    return "lampa_" + entity_id.split(".", 1)[-1]
 
 
 def _tv_by_room(hass: HomeAssistant, room: str) -> tuple[Any, dict] | None:
@@ -120,6 +128,12 @@ def _entity(hass: HomeAssistant, tv_id: str, key: str = "player", domain: str = 
 
 def _area_name_of_tv(hass: HomeAssistant, tv_id: str) -> str:
     ent = _entity(hass, tv_id)
+    if not ent:
+        ent = next((c.lampa_tvs[tv_id] for c in _coordinators(hass) if tv_id in (getattr(c, "lampa_tvs", None) or {})), None)
+    return _area_name_of(hass, ent)
+
+
+def _area_name_of(hass: HomeAssistant, ent: str | None) -> str:
     if not ent:
         return ""
     e = er.async_get(hass).async_get(ent)
@@ -329,6 +343,10 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
             return f"{name}: не настроено питание (ArcTV → Настроить)"
         await _svc(hass, "media_player", "turn_on" if on else "turn_off", pw)
         return f"{name}: включаю телевизор" if on else f"{name}: выключаю телевизор"
+    if tv and tv.get("only_lampa"):   # телевизор без ArcTV
+        if kind in ("notify", "start", "channel", "chnext", "chprev", "menu"):
+            return f"{name}: на этом телевизоре нет Наталкиного кинозала"
+        mp = (getattr(c, "power", None) or {}).get(tv_id)
     if kind == "notify":
         msg, color = _clean_msg(slots.get("message")), slots.get("color")
         if not msg:
@@ -385,6 +403,13 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
         lvl = max(0, min(100, lvl))
         await _svc(hass, "media_player", "volume_set", mp, volume_level=lvl / 100)
         return f"{name}: громкость {lvl}"
+    if kind in SHOW:   # 1.4.0: «фильм», «кино», «передача», «телевизор» — Lampa или ArcTV: что на экране
+        from .lampa import KEY as LAMPA
+        hub = hass.data.get(LAMPA)
+        if hub and hub.on_screen(tv):
+            return f"{name}: " + await _lampa_ctl(hub, tv_id, kind, slots)
+        if not tv.get("online"):
+            return f"{name}: " + _why_not(hass, c, tv)
     if not tv.get("online"):
         # 1.2.4: «включи канал …» при выключенном телевизоре — включить (Tizen: питание + запуск ArcTV, как кнопка
         # «Включить»), дождаться ArcTV на связи и включить канал (просьба пользователя 24.12). Orsay по сети не
@@ -437,6 +462,26 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
             return f"{name}: у этого канала нет архива"
         await send_command(c, tv_id, "seek", t=int(t))
         return f"{name}: {'назад' if back else 'вперёд'} на {m} мин"
+    if kind == "close":
+        await send_command(c, tv_id, "menu")
+        return f"{name}: меню"
+    if kind in ("seekto", "left"):
+        ps, pe = int(tv.get("ps") or 0), int(tv.get("pe") or 0)
+        if tv_mode(tv) not in ("live", "archive", "paused") or not ps or not pe:
+            return f"{name}: сейчас не идёт передача"
+        now = int(time.time())
+        pos = int(tv.get("pos") or 0) if tv.get("paused") and tv.get("pos") else now + int(tv.get("off") or 0)
+        if kind == "left":
+            return f"{name}: до конца передачи {_hm(max(0, pe - pos))}"
+        m = _minutes(slots)
+        if m is None or ps + m * 60 >= pe:
+            return f"{name}: передача короче"
+        if ps + m * 60 >= now - 5:
+            return f"{name}: до этого места эфир ещё не дошёл"
+        if not tv.get("arch"):
+            return f"{name}: у этого канала нет архива"
+        await send_command(c, tv_id, "seek", t=ps + m * 60)
+        return f"{name}: {_hm(m * 60)} от начала"
     if kind == "what":
         if tv.get("mode") in (None, "", "stop") or not tv.get("ch"):
             return f"{name}: меню ArcTV" if tv.get("online") else f"{name}: ArcTV не запущено"
@@ -449,6 +494,84 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
             s += f", архив, отставание {lag} мин"
         return s
     return "Не понял команду"
+
+
+# Команды показа: выполняет то приложение, которое на экране (1.4.0, решено пользователем 26.12)
+SHOW = ("pause", "play", "prognext", "progprev", "progstart", "seek", "seekto", "close", "left", "what")
+
+
+def _plural(n: int, one: str, few: str, many: str) -> str:
+    if 11 <= n % 100 <= 14:
+        return many
+    return one if n % 10 == 1 else few if 2 <= n % 10 <= 4 else many
+
+
+def _hm(sec: float) -> str:
+    """5040 → «1 час 24 минуты»."""
+    m = int(round(sec / 60))
+    if m < 1:
+        return "меньше минуты"
+    h, m = divmod(m, 60)
+    out = [f"{h} {_plural(h, 'час', 'часа', 'часов')}"] if h else []
+    if m:
+        out.append(f"{m} {_plural(m, 'минута', 'минуты', 'минут')}")
+    return " ".join(out)
+
+
+def _minutes(slots: dict) -> int | None:
+    h, m = _number(slots.get("hours")), _number(slots.get("minutes"))
+    return None if h is None and m is None else (h or 0) * 60 + (m or 0)
+
+
+def _why_not(hass: HomeAssistant, c: Any, tv: dict) -> str:
+    """Ни ArcTV, ни Lampa не на экране — что ответить."""
+    from .tvapps import OFF
+    pw = (getattr(c, "power", None) or {}).get(tv["id"])
+    st = hass.states.get(pw) if pw else None
+    if st and st.state in OFF:
+        return "телевизор выключен"
+    ent = _entity(hass, tv["id"], "apps", "select")
+    app = hass.states.get(ent) if ent else None
+    app = app.state if app and app.state not in ("unknown", "unavailable", "") else ""
+    if app.lower() == "lampa":
+        return "Lampa не отвечает, закройте и откройте её"
+    if app and app != "Другое" and "кинозал" not in app.lower():
+        return f"сейчас открыто: {app}, этим управлять не могу"
+    return "Наталкин кинозал и Lampa не запущены"
+
+
+async def _lampa_ctl(hub: Any, tv_id: str, kind: str, slots: dict) -> str:
+    from .lampa_player import title_of
+    if hub.slot(tv_id).ver in ("", "1.0.0"):
+        return "Lampa работает со старым плагином, закройте и откройте её"
+    p = hub.playing(tv_id)
+    if not p:
+        return "в Lampa сейчас ничего не идёт"
+    if kind == "what":
+        s = title_of(p) + (", на паузе" if p["st"] == "paused" else "")
+        return s + (f", прошло {_hm(p['pos'])}, осталось {_hm(p['dur'] - p['pos'])}" if p["dur"] else "")
+    if kind == "left":
+        return f"до конца {_hm(p['dur'] - p['pos'])}" if p["dur"] else "длительность не известна"
+    cmd, val, text = {"pause": ("pause", None, "пауза"), "play": ("play", None, "продолжаю"), "close": ("stop", None, "закрываю"),
+                      "prognext": ("next", None, "следующая серия"), "progprev": ("prev", None, "предыдущая серия"),
+                      "progstart": ("seek", 0, "сначала")}.get(kind, ("", None, ""))
+    if kind == "seek":
+        m = _number(slots.get("minutes")) or 1
+        back = slots.get("dir") != "fwd"
+        if not back and p["dur"] and p["pos"] + m * 60 >= p["dur"]:
+            return "до конца осталось меньше"
+        cmd, val, text = "seekby", (-m if back else m) * 60, f"{'назад' if back else 'вперёд'} на {m} мин"
+    if kind == "seekto":
+        m = _minutes(slots)
+        if m is None:
+            return "на какую минуту?"
+        if p["dur"] and m * 60 >= p["dur"]:
+            return f"всего идёт {_hm(p['dur'])}"
+        cmd, val, text = "seek", m * 60, f"{_hm(m * 60)} от начала"
+    r = await hub.command(tv_id, cmd, val)
+    if r == "no":
+        return {"prognext": "следующей серии нет", "progprev": "предыдущей серии нет"}.get(kind, "это видео не перемотать")
+    return {"ok": text, "idle": "в Lampa сейчас ничего не идёт"}.get(r, "Lampa не ответила")
 
 
 async def _lampa_search(hass: HomeAssistant, tv: dict, slots: dict) -> str:
@@ -647,6 +770,13 @@ class ArcTVHandler(intent.IntentHandler):
         if named and self.kind == "lampa_search":
             slots["named"] = True
         room = named or _room_of_device(hass, intent_obj.device_id)
+        # «останови фильм» сразу после вопроса «Идёт фильм. Остановить и искать?» — это «да» (1.4.0)
+        p = dict(_pending)
+        if self.kind == "pause" and p.get("confirm") and time.monotonic() - p.get("at", 0) <= PENDING_S:
+            same = not named or (_tv_by_room(hass, named) or (None, {}))[1].get("name") == p["room"]
+            if same:
+                _pending.clear()
+                return await run(hass, intent_obj, p["kind"], p["room"], {**p["slots"], "named": True})
         return await run(hass, intent_obj, self.kind, room, slots)
 
 
@@ -793,18 +923,22 @@ HANDLERS = [
      {"name": cv.string, "ck": cv.string, "number": vol.Any(cv.string, int)}),
     ("ArcTVChannelNext", "chnext", "Следующий канал на телевизоре ArcTV", None),
     ("ArcTVChannelPrev", "chprev", "Предыдущий канал на телевизоре ArcTV", None),
-    ("ArcTVProgNext", "prognext", "Следующая передача (архив) на телевизоре ArcTV", None),
-    ("ArcTVProgPrev", "progprev", "Предыдущая передача (архив) на телевизоре ArcTV", None),
-    ("ArcTVProgStart", "progstart", "Текущая передача с начала на телевизоре ArcTV", None),
-    ("ArcTVSeek", "seek", "Перемотка на телевизоре ArcTV: minutes — минут, dir — back / fwd", {"minutes": vol.Any(cv.string, int), "dir": cv.string}),
+    ("ArcTVProgNext", "prognext", "Следующая передача (архив) или следующая серия на телевизоре (ArcTV или Lampa — что на экране)", None),
+    ("ArcTVProgPrev", "progprev", "Предыдущая передача (архив) или предыдущая серия на телевизоре (ArcTV или Lampa)", None),
+    ("ArcTVProgStart", "progstart", "Текущая передача, фильм или серия с начала на телевизоре (ArcTV или Lampa)", None),
+    ("ArcTVSeekTo", "seekto", "Перейти на время от начала фильма или передачи на телевизоре: hours — часов, minutes — минут",
+     {"hours": vol.Any(cv.string, int), "minutes": vol.Any(cv.string, int)}),
+    ("ArcTVLeft", "left", "Сколько осталось до конца фильма или передачи на телевизоре", None),
+    ("ArcTVClose", "close", "Закрыть фильм или передачу на телевизоре (телевизор остаётся включён)", None),
+    ("ArcTVSeek", "seek", "Перемотка фильма или передачи на телевизоре (ArcTV или Lampa): minutes — минут, dir — back / fwd", {"minutes": vol.Any(cv.string, int), "dir": cv.string}),
     ("ArcTVLive", "live", "«Прямой эфир»: если в ArcTV идёт канал — вернуться в эфир этого канала, иначе — включить эфирное телевидение; телевизор выключен — включить", None),
     ("ArcTVBroadcast", "broadcast", "«Эфирное телевидение» (эфирное ТВ, антенна): закрыть приложение, что бы ни было открыто, и включить эфирное ТВ; телевизор выключен — включить", None),
     ("ArcTVMenu", "menu", "Выйти в меню ArcTV на телевизоре", None),
-    ("ArcTVPause", "pause", "Пауза на телевизоре ArcTV", None),
-    ("ArcTVPlay", "play", "Продолжить показ (снять с паузы) на телевизоре ArcTV", None),
+    ("ArcTVPause", "pause", "Пауза фильма, передачи или канала на телевизоре (ArcTV или Lampa — что на экране)", None),
+    ("ArcTVPlay", "play", "Продолжить показ (снять с паузы) на телевизоре (ArcTV или Lampa)", None),
     ("ArcTVVolume", "volume", "Громкость телевизора ArcTV: level 0–100, или dir up / down (step), или mute on / off",
      {"level": vol.Any(cv.string, int), "dir": cv.string, "step": vol.Any(cv.string, int), "mute": cv.string}),
-    ("ArcTVWhat", "what", "Что сейчас показывает телевизор ArcTV (канал и передача)", None),
+    ("ArcTVWhat", "what", "Что сейчас показывает телевизор (канал и передача в ArcTV или фильм в Lampa)", None),
 ]
 
 _registered = False
@@ -976,7 +1110,7 @@ intents:
   ArcTVConfirm:
     data:
       - sentences:
-          - "(да|да останови|останови фильм|да остановить)"
+          - "(да|да останови|да остановить)"
         slots:
           answer: "yes"
       - sentences:
@@ -1015,31 +1149,47 @@ intents:
   ArcTVProgNext:
     data:
       - sentences:
-          - "[<please>] [включи|давай] следующ(ая|ую) (передача|передачу|программа|программу) [<room>]"
+          - "[<please>] [включи|давай] следующ(ая|ую) (передача|передачу|программа|программу|серия|серию) [<room>]"
   ArcTVProgPrev:
     data:
       - sentences:
-          - "[<please>] [включи|давай|верни] (предыдущ(ая|ую)|прошл(ая|ую)) (передача|передачу|программа|программу) [<room>]"
+          - "[<please>] [включи|давай|верни] (предыдущ(ая|ую)|прошл(ая|ую)) (передача|передачу|программа|программу|серия|серию) [<room>]"
   ArcTVProgStart:
     data:
       - sentences:
-          - "[<please>] [включи|поставь|давай|перемотай] [в|на] (начало|сначала|с начала) (передачи|программы) [<room>]"
-          - "[<please>] (включи|поставь|давай) (передачу|программу) (сначала|с начала) [<room>]"
+          - "[<please>] [включи|поставь|давай|перемотай] [в|на] (начало|сначала|с начала) (<filmg>|<film>) [<room>]"
+          - "[<please>] [включи|поставь|давай|перемотай] <film> (сначала|с начала|в начало|на начало) [<room>]"
           - "(сначала|с начала) [<room>]"
   ArcTVSeek:
     data:
       - sentences:
-          - "[<please>] (перемотай|отмотай|верни|давай) назад на {arctv_number:minutes} (минуту|минуты|минут) [<room>]"
+          - "[<please>] (перемотай|отмотай|верни|давай) [<film>] назад на {arctv_number:minutes} (минуту|минуты|минут) [<room>]"
           - "[<please>] назад на {arctv_number:minutes} (минуту|минуты|минут) [<room>]"
-          - "[<please>] (перемотай|отмотай|верни|давай) на {arctv_number:minutes} (минуту|минуты|минут) назад [<room>]"
+          - "[<please>] (перемотай|отмотай|верни|давай) [<film>] на {arctv_number:minutes} (минуту|минуты|минут) назад [<room>]"
         slots:
           dir: "back"
       - sentences:
-          - "[<please>] (перемотай|промотай|давай) вперёд на {arctv_number:minutes} (минуту|минуты|минут) [<room>]"
-          - "[<please>] вперёд на {arctv_number:minutes} (минуту|минуты|минут) [<room>]"
-          - "[<please>] (перемотай|промотай|давай) на {arctv_number:minutes} (минуту|минуты|минут) вперёд [<room>]"
+          - "[<please>] (перемотай|промотай|давай) [<film>] (вперёд|вперед) на {arctv_number:minutes} (минуту|минуты|минут) [<room>]"
+          - "[<please>] (вперёд|вперед) на {arctv_number:minutes} (минуту|минуты|минут) [<room>]"
+          - "[<please>] (перемотай|промотай|давай) [<film>] на {arctv_number:minutes} (минуту|минуты|минут) (вперёд|вперед) [<room>]"
         slots:
           dir: "fwd"
+  ArcTVSeekTo:
+    data:
+      - sentences:
+          - "[<please>] (перемотай|промотай|отмотай|включи|поставь) <film> (на|с) {arctv_number:minutes} (минуту|минуте|минуты|й минуте|ю минуту)"
+          - "[<please>] (перемотай|промотай|отмотай|включи|поставь) <film> (на|с) {arctv_number:hours} (час|часа|часов) [{arctv_number:minutes} (минуту|минуты|минут)]"
+  ArcTVLeft:
+    data:
+      - sentences:
+          - "сколько [ещё|еще] (осталось|остаётся|остается) (до конца|до конца <filmg>|<filmg>|<film>)"
+          - "сколько [ещё|еще] до конца [<filmg>]"
+          - "сколько ещё [будет] (идёт|идет|идти) <film>"
+          - "когда (закончится|кончится|конец) (<film>|<filmg>)"
+  ArcTVClose:
+    data:
+      - sentences:
+          - "[<please>] (закрой|закрывай|выключи|выключай|выруби) <film>"
   ArcTVLive:
     data:
       - sentences:
@@ -1106,6 +1256,7 @@ intents:
           - "<room> что (идёт|идет|показывают|смотрят)"
           - "что <room> (идёт|идет|показывают|смотрят) [по телевизору|по телеку|по тв]"
           - "какой (канал|сейчас канал) [<room>]"
+          - "(какой|какая|что за) <film> [сейчас] (идёт|идет|показывают)"
   ArcTVRoom:
     data:
       - sentences:
@@ -1150,7 +1301,9 @@ lists:
 expansion_rules:
   room: "[в|во|на] {room}"
   please: "(пожалуйста|будь добр|ну)"
-  tv: "(телевизор|телевизоре|на телевизоре|телек|телеке|тв|арк тв|ark tv)"
+  tv: "(телевизор|телевизоре|на телевизоре|телек|телеке|тв|арк тв|ark tv|фильм|сериал|кино|мультфильм|мультик|серию|передачу|передача)"
+  film: "(фильм|сериал|кино|мультфильм|мультик|серию|серия|передачу|передача|программу)"
+  filmg: "(фильма|сериала|кино|мультфильма|мультика|серии|передачи|программы)"
   ontv: "(на телевизоре|по телевизору|телевизора|на телеке|на тв)"
   onall: "{arctv_all:all}"
   ontvv: "(телевизора|на телевизоре|телека|на телеке|тв|на тв|в телевизоре|у телевизора)"

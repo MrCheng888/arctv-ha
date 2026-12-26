@@ -6,3 +6,4 @@ DEFAULT_URL = "http://9a2b6b82-arctv:8090"
 SERVER_ID = "server"
 WAIT_TIMEOUT = 40
 TIZEN_APP_ID = "ArcTVPlay1.ArcTV"   # код приложения на Tizen (config.xml) — запуск через интеграцию Samsung (1.1.4)
+CONF_LAMPA_TVS = "lampa_tvs"   # 1.4.0: телевизоры только с Lampa (без ArcTV) — их объекты из интеграции телевизора
