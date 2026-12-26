@@ -1,9 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.9.1, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.9.2, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.9.1';
+const VERSION = '1.9.2';
 const HOLD_MS = 500;    // питание — удержанием: и включить, и выключить
 const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
@@ -149,6 +149,7 @@ dialog .it .pl{flex:none;width:52px;justify-content:center;padding:0}
 dialog .big button{flex-direction:row;gap:8px;height:46px;font-size:15px;background:#3a3d42}
 dialog .big .go{background:#ffb648;color:#1a1206}
 .big ha-icon{color:inherit}
+dialog .big .on{color:#ffc772;box-shadow:inset 0 0 0 2px #ffb648}
 .nt{padding:26px 16px;text-align:center;font-size:15px;color:#a9adb2}
 .sm button{height:36px;font-size:10px}
 .sm ha-icon{--mdc-icon-size:15px}
@@ -209,8 +210,13 @@ class ArcTVMusicCard extends HTMLElement {
   get _dev() { return this._config.devices[this._cur]; }
   _state(id) { return id && this._hass ? this._hass.states[id] : undefined; }
   _busy(id) { const s = this._state(id); return !!s && ['playing', 'paused', 'buffering'].includes(s.state); }
-  _isOn() { const s = this._state(this._dev.media_player); return (!!s && !DEAD.includes(s.state)) || this._list(); }   // музыку с NAS аппарат начинает раньше, чем HA заметит включение
-  _list() { return !!this._q && this._q.on && this._busy(this._dev.dlna); }   // играет список с NAS
+  _isOn() { const s = this._state(this._dev.media_player); return (!!s && !DEAD.includes(s.state)) || (this._list() && !this._q.paused); }   // музыку с NAS аппарат начинает раньше, чем HA заметит включение
+  // Играет список с NAS или он на паузе: на паузе аппарат может и уснуть, но если выбран другой источник — кнопки уже для него
+  _list() {
+    const q = this._q, s = this._state(this._dev.media_player);
+    if (!q || !q.on) return false;
+    return q.paused ? !s || DEAD.includes(s.state) || this._source(s.attributes) === 'Music Server' : this._busy(this._dev.dlna);
+  }
 
   // Список песен держит интеграция ArcTV — следить за ним
   _follow() {
@@ -350,14 +356,14 @@ class ArcTVMusicCard extends HTMLElement {
     this._info.className = this._msg ? 'err' : '';
     this._info.textContent = this._msg || (!s || s.state === 'unavailable' ? 'нет связи' : on ? [TITLES[src] || src, disc, vol].filter(Boolean).join(' · ') || 'включён' : 'выключен');
 
-    const act = this._active(), p = this._state(act), pa = (p && p.attributes) || {}, nas = this._list(), Q = this._q || {}, mine = !nas && act !== d.player && NETS.includes(src) && ['play', 'pause'].includes(R.net) && !!R.title, show = mine || (this._busy(act) && !!pa.media_title && (nas || act === d.player || !d.app));
+    const act = this._active(), p = this._state(act), pa = (p && p.attributes) || {}, nas = this._list(), Q = this._q || {}, mine = !nas && act !== d.player && NETS.includes(src) && ['play', 'pause'].includes(R.net) && !!R.title, show = mine || nas || (this._busy(act) && !!pa.media_title && (act === d.player || !d.app));
     this._scr.hidden = !show;
     if (show) {
       const m = mine ? { t: R.title, a: R.artist, who: R.album || TITLES[src] || src, paused: R.net === 'pause' } : null;
-      const who = nas ? 'Песня ' + Q.n + ' из ' + Q.count + (Q.repeat === 'one' ? ' · повтор' : '') : act === d.player ? (pa.media_album_name || '').trim() || 'Музыка из HA' : TITLES[src] || src;
-      (m ? [m.who + (m.paused ? ' · пауза' : ''), m.t, m.a] : [who + (p.state === 'paused' ? ' · пауза' : ''), fix(nas ? Q.title || pa.media_title : pa.media_title), fix(pa.media_artist)]).forEach((t, i) => { this._lines[i].textContent = t; });
+      const who = nas ? 'Песня ' + Q.n + ' из ' + Q.count + (Q.repeat === 'one' ? ' · повтор' : '') + (Q.paused ? ' · пауза' : '') : act === d.player ? (pa.media_album_name || '').trim() || 'Музыка из HA' : TITLES[src] || src;
+      (m ? [m.who + (m.paused ? ' · пауза' : ''), m.t, m.a] : [who + (p && p.state === 'paused' && !Q.paused ? ' · пауза' : ''), fix(nas ? Q.title || pa.media_title : pa.media_title), fix((nas && Q.artist) || pa.media_artist)]).forEach((t, i) => { this._lines[i].textContent = t; });
       const pic = m ? '' : pa.entity_picture_local || pa.entity_picture || '';
-      if (pic !== this._pic) {
+      if (pic !== this._pic && !(nas && Q.paused)) {   // на паузе обложка остаётся
         this._pic = pic;
         this._cover.textContent = '';
         this._cover.style.backgroundImage = pic ? 'url("' + String(this._hass.hassUrl ? this._hass.hassUrl(pic) : pic).replace(/["\\\n]/g, encodeURIComponent) + '")' : '';
@@ -379,11 +385,10 @@ class ArcTVMusicCard extends HTMLElement {
   _key(key) {
     const d = this._dev, id = d.media_player, s = this._state(id), a = (s && s.attributes) || {}, own = this._busy(d.player) && !this._list();
     const cmd = d.commands && key in d.commands ? d.commands[key] : undefined;   // настройка важнее встроенного
-    if (!this._isOn() && !(own && PLAY[key])) { this._say((d.label || d.name) + ' выключен'); return; }
+    if (!this._isOn() && !(own && PLAY[key]) && !(this._list() && (PLAY[key] || key === 'shuffle' || key === 'repeat'))) { this._say((d.label || d.name) + ' выключен'); return; }
     if (cmd) { this._send(cmd, key); return; }
     if (this._list()) {   // музыка с NAS: листать — по списку
-      if (['next', 'prev', 'stop', 'shuffle', 'repeat'].includes(key)) { this._ws(key); return; }
-      if (key === 'play') { this._call('media_player', 'media_play_pause', { entity_id: d.dlna }); return; }
+      if (['next', 'prev', 'play', 'stop', 'shuffle', 'repeat'].includes(key)) { this._ws(key); return; }
     }
     const R = this._real;
     if (key === 'speaker' && d.app) {   // A → B → A + B
@@ -465,6 +470,7 @@ class ArcTVMusicCard extends HTMLElement {
     const id = this._dev.media_player, on = this._isOn();   // что делать — решает состояние в начале нажатия
     this._hold(this._power, HOLD_MS, 'полсекунды', () => {
       if (!on) this._say('включаю…', 6000);
+      if (on && this._q && this._q.paused) this._ws('stop');   // выключили сами — паузу забыть
       this._call('media_player', on ? 'turn_off' : 'turn_on', { entity_id: id });
     });
   }
@@ -579,7 +585,7 @@ class ArcTVMusicCard extends HTMLElement {
     d.dataset.id = x.media_content_id;
     tx.textContent = fix(x.title);
     this._art(im, x.thumbnail || (dir && !x.icon ? x.media_content_id : ''), x.icon || (dir ? 'mdi:folder-music' : 'mdi:music-note'));
-    const b = this._btn({}, () => { if (dir) this._into(x); else this._play(tracks, tracks.indexOf(x)); });
+    const b = this._btn({}, () => { if (dir) this._into(x); else { this._from = this._path[this._path.length - 1].id; this._play(tracks, tracks.indexOf(x)); } });
     b.append(im, tx);
     d.append(b);
     return d;
@@ -589,7 +595,8 @@ class ArcTVMusicCard extends HTMLElement {
     const d = document.createElement('div'), im = document.createElement('div'), r = document.createElement('div'), t = l.filter((x) => x.can_play && !x.can_expand);
     d.className = 'big'; im.className = 'im';
     this._art(im, p.img || (t[0] && t[0].thumbnail) || p.id, 'mdi:album');
-    const go = this._btn({ icon: 'mdi:play', text: 'Включить всё', cls: 'go' }, () => this._all(p, false)), sh = this._btn({ icon: 'mdi:shuffle-variant', text: 'Вперемешку' }, () => this._all(p, true));
+    const go = this._btn({ icon: 'mdi:play', text: 'Включить всё', cls: 'go' }, () => this._all(p, false));
+    const sh = this._btn({ icon: 'mdi:shuffle-variant', text: 'Вперемешку', cls: 'sh' }, () => { if (sh.classList.contains('on')) this._ws('shuffle', false); else this._all(p, true); });   // горит — выключить, дальше по порядку
     if (t.length) { const n = document.createElement('p'); n.textContent = songs(t.length); r.append(n); }
     r.append(go, sh);
     d.append(im, r);
@@ -636,6 +643,7 @@ class ArcTVMusicCard extends HTMLElement {
     this._hdT.textContent = 'Собираю песни…';
     try { await walk(p.id, 3); } catch (e) { this._say('Не получилось: ' + ((e && e.message) || 'ошибка')); }
     if (run === this._run) this._hdT.textContent = p.title;
+    this._from = p.id;
     if (out.length) this._play(out, shuffle ? Math.floor(Math.random() * out.length) : 0, shuffle);
   }
 
@@ -650,7 +658,13 @@ class ArcTVMusicCard extends HTMLElement {
     } catch (e) { this._note('Не получилось: ' + ((e && e.message) || 'ошибка')); }
     setTimeout(() => { this._hdT.textContent = this._path[this._path.length - 1].title; }, 900);
   }
-  _mark() { if (this._ls) this._ls.querySelectorAll('.it').forEach((x) => x.classList.toggle('now', !!this._q && this._q.on && x.dataset.id === this._q.id)); }
+  _mark() { if (this._ls) this._ls.querySelectorAll('.it').forEach((x) => x.classList.toggle('now', !!this._q && this._q.on && x.dataset.id === this._q.id));
+    const sh = this._ls && this._ls.querySelector('.sh');
+    if (sh) {
+      const on = !!this._q && this._q.on && this._q.shuffle && (this._from === this._path[this._path.length - 1].id || !!this._ls.querySelector('.now'));
+      sh.classList.toggle('on', on); sh.setAttribute('aria-pressed', String(on));
+    }
+  }
 
   _haptic(type) { this.dispatchEvent(new CustomEvent('haptic', { detail: type, bubbles: true, composed: true })); }
 
