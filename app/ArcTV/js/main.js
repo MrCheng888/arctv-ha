@@ -776,6 +776,7 @@ window.onload = function () {
   Main.registerKeys();
   Resume.start();   // раз в минуту — место просмотра (1.0.9)
   Report.start();   // состояние для Home Assistant (1.0.12)
+  Saver.start();    // скринсейвер телевизора (1.2.9)
   document.addEventListener('keydown', Main.onKey, false);
   document.addEventListener('keyup', Main.onKeyUp, false);
   document.addEventListener('visibilitychange', Main.onVisibility, false);

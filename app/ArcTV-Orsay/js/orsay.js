@@ -122,8 +122,16 @@ Main.registerKeys = function () {
     if (typeof k[names[i]] === 'number') { try { p.registKey(k[names[i]]); } catch (e2) {} }
   }
   Orsay.tvVolume();
-  try { if (p.setOffScreenSaver) { p.setOffScreenSaver(); } } catch (e5) {}
 };
+
+// Скринсейвер: просьба до показа виджета теряется, поэтому решает и повторяет saver.js (1.2.9)
+if (Orsay.onTV) {
+  Saver.set = function (off) {
+    var p = Orsay.plugin;
+    if (!p) { return; }
+    if (off) { p.setOffScreenSaver(); } else { p.setOnScreenSaver(); }
+  };
+}
 
 // Громкость и Mute — телевизору: тогда он сам меняет громкость и показывает свою шкалу.
 // Телевизор принимает это только после показа виджета (onShow), раньше — игнорирует; поэтому

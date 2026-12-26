@@ -1,6 +1,6 @@
 # ArcTV — исходники приложения для телевизоров
 
-Приложение «Наталкин Кинозал» для Samsung Tizen и Orsay. Версия здесь — **1.2.8** (код тот же, что в 1.2.7). Сервер — в [`../arctv/app`](../arctv/app), интеграция HA — в [`../custom_components/arctv`](../custom_components/arctv).
+Приложение «Наталкин Кинозал» для Samsung Tizen и Orsay. Версия здесь — **1.2.9**. Сервер — в [`../arctv/app`](../arctv/app), интеграция HA — в [`../custom_components/arctv`](../custom_components/arctv).
 
 Решение владельца 25.12.2026: исходники хранятся здесь, чтобы не потерялись (прежнее решение «в репозиторий не класть» отменено). Репозиторий читается без входа: пароли, ключи, сертификаты (`*.p12`) и адреса плейлистов сюда не класть.
 
@@ -14,10 +14,10 @@
 ## Как выпускать
 
 1. Код — ES5: без `let`, `const`, стрелочных функций и шаблонных строк (старые движки телевизоров).
-2. Номер — следующий после последнего выданного (после 1.2.8 — **1.2.9**). Меняется в двух местах: `ArcTV/config.xml` и `VERSION` в `ArcTV/js/server.js`.
-3. Проверки: `node app/ArcTV-tests/strict_test.js`, так же `epg_test.js`, `notify_test.js`, `ha_test.js`, `peer_test.js` (около минуты).
+2. Номер — следующий после последнего выданного (после 1.2.9 — **1.2.10**). Меняется в двух местах: `ArcTV/config.xml` и `VERSION` в `ArcTV/js/server.js`.
+3. Проверки: `node app/ArcTV-tests/strict_test.js`, так же `epg_test.js`, `notify_test.js`, `ha_test.js`, `peer_test.js` (около минуты), `saver_test.js`.
 4. Orsay: `python3 app/ArcTV-Orsay/build_orsay.py` → `ArcTV_Orsay_<версия>.zip`. Папка `build/` и zip в git не хранятся.
-5. Отдельный коммит с названием `app <версия>: что изменено` (1.2.8 — `e71edf6`). Метки не ставим.
+5. Отдельный коммит с названием `app <версия>: что изменено` (например, 1.2.8 — `e71edf6`). Метки не ставим.
 6. Владельцу — полный архив `ArcTV_<версия>.zip` (`ArcTV`, `ArcTV-Orsay` с собранным zip, `ArcTV-server/app` = `arctv/app`, `ArcTV-HA` = этот репозиторий без `app/`, `ArcTV-icon`, `ArcTV-tests`, `ArcTV.md`). Архив для перехода — только по просьбе.
 7. Подпись и установка Tizen — у владельца: `install.ps1`, профиль White.
 
