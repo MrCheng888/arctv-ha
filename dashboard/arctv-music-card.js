@@ -1,9 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.9.6, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.9.7, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.9.6';
+const VERSION = '1.9.7';
 const HOLD_MS = 500;    // питание (и включить, и выключить) и «Стоп» — удержанием
 const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
@@ -105,7 +105,7 @@ ha-icon{--mdc-icon-size:18px;color:#c9cdd2;pointer-events:none}
 .src .act,.vv .act,.sm .act{color:#ffc772;box-shadow:inset 0 0 0 1px #ffb648,0 0 9px rgba(255,170,50,.28)}
 .src .act ha-icon,.vv .act ha-icon,.sm .act ha-icon{color:#ffc772}
 .tr button{font-size:10px}
-.tr ha-icon{--mdc-icon-size:24px;color:#ffc772}
+.tr ha-icon{--mdc-icon-size:24px;color:#fff}
 .ab{display:flex;gap:6px;margin-top:1px}
 .ab i{font-style:normal;font-size:14px;line-height:19px;width:24px;border-radius:5px;color:#8b9096;background:rgba(0,0,0,.28)}
 .ab .lit{color:#1a1206;background:#ffb648;box-shadow:0 0 8px rgba(255,170,50,.6)}
