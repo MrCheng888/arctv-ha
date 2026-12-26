@@ -34,9 +34,25 @@
   function num(v) { v = +v; return isFinite(v) && v > 0 ? v : 0; }
   function text(v) { return String(v || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200); }
 
+  // На экране плеер с ошибкой (Lampa сама ставит эту отметку и снимает, если помогла запасная ссылка) — фильма нет
+  function broken() { return !!document.querySelector('.player-video--error'); }
+  function closePlayer() {
+    Lampa.Player.close();
+    if (Lampa.Player.opened()) Lampa.Player.close();   // первым закрылось окно сведений поверх фильма
+  }
+  // Ошибка не прошла за 4 с — выйти из плеера в меню. Место в фильме Lampa запоминает при закрытии
+  var badAt = 0;
+  function watch() {
+    if (document.hidden || !ready() || !Lampa.Player.opened() || !broken()) { badAt = 0; return; }
+    if (!badAt) { badAt = Date.now(); return; }
+    if (Date.now() - badAt < 4000) return;
+    badAt = 0;
+    try { closePlayer(); Lampa.Noty.show('Видео остановилось с ошибкой, плеер закрыт'); } catch (e) { console.log('ArcTV', 'close', e); }
+  }
+
   function info() {
     if (document.hidden) return { st: 'hidden' };
-    if (!Lampa.Player.opened()) return { st: 'idle' };
+    if (!Lampa.Player.opened() || broken()) return { st: 'idle' };
     var d = (Lampa.Player.playdata && Lampa.Player.playdata()) || {}, v = null, card = d.card || d.movie || null, act, o = { st: 'playing' };
     try { v = Lampa.PlayerVideo.video(); } catch (e) { v = null; }
     if (!card) { try { act = Lampa.Activity.active(); card = act.card || act.movie || null; } catch (e) { card = null; } }
@@ -266,8 +282,7 @@
     if (r.cmd === 'next') { if (!P.canNext()) return 'no'; P.next(); return 'ok'; }
     if (r.cmd === 'prev') { P.active(); if (P.position() <= 0) return 'no'; P.prev(); return 'ok'; }
     if (r.cmd === 'stop') {
-      Lampa.Player.close();
-      if (Lampa.Player.opened()) Lampa.Player.close();   // первым закрылось окно сведений поверх фильма
+      closePlayer();
       return 'ok';
     }
     return 'error';
@@ -281,7 +296,7 @@
       answer(r.id, res);
       return setTimeout(report, 400);
     }
-    if (Lampa.Player.opened() && !r.force) return answer(r.id, 'busy');   // идёт фильм — спросит телефон
+    if (Lampa.Player.opened() && !broken() && !r.force) return answer(r.id, 'busy');   // идёт фильм — спросит телефон
     lastId = r.id; lastState = 'opened';
     try { Lampa.Controller.toContent(); } catch (e) { /* закрывать нечего */ }
     setTimeout(function () {
@@ -305,9 +320,11 @@
 
   document.addEventListener('visibilitychange', function () {
     sent = '';
+    // Вышли из Lampa — плеер закрыть: в фоне связь с видео рвётся, и потом на экране ошибка (решено пользователем 26.12)
+    if (document.hidden && ready() && Lampa.Player.opened()) { try { closePlayer(); } catch (e) { console.log('ArcTV', 'close', e); } }
     if (document.hidden && poll) { try { poll.abort(); } catch (e) { /* уже закрыт */ } }
     report();
   });
-  setInterval(report, 1000);
+  setInterval(function () { watch(); report(); }, 1000);
   loop();
 })();

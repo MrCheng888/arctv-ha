@@ -43,7 +43,7 @@ from .const import DOMAIN
 from .tvapps import OFF, app_ids, find_id, host_of, visible
 
 _LOGGER = logging.getLogger(__name__)
-VERSION = "1.2.1"          # версия плагина
+VERSION = "1.2.2"          # версия плагина
 KEY = DOMAIN + "_lampa"
 LIFE = 120                 # с, срок запроса
 ON_WAIT = 60               # с, ждём включения
