@@ -1,6 +1,6 @@
-// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.3.0, 26.12.2026).
+// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.4.0, 26.12.2026).
 // Кнопки идут в remote.send_command интеграции Samsung. Описание и пример настройки — README.md рядом.
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const HOLD_MS = 1000;
 const KEYS = {
   source: 'KEY_SOURCE', ttx: 'KEY_TTX_MIX', prech: 'KEY_PRECH', volup: 'KEY_VOLUP', voldown: 'KEY_VOLDOWN', mute: 'KEY_MUTE',
@@ -19,6 +19,11 @@ const FIND = {
   busy: ['ask', 'Идёт фильм. Остановить и искать?'], tv_off: ['bad', 'Телевизор не включился'],
   no_plugin: ['bad', 'Lampa не ответила. Проверьте плагин в её расширениях'], manual: ['bad', 'Откройте Lampa пультом и повторите'],
   cancelled: ['bad', 'Поиск отменён'], error: ['bad', 'Не получилось открыть поиск'],
+};
+// Кнопки перемотки в сериале Lampa: признак «есть серия» — supported_features плеера
+const EPISODE = {
+  rew: { bit: 16, service: 'media_previous_track', icon: 'mdi:skip-previous', label: 'Предыдущая серия', was: ['mdi:rewind', 'Перемотка назад'] },
+  ff: { bit: 32, service: 'media_next_track', icon: 'mdi:skip-next', label: 'Следующая серия', was: ['mdi:fast-forward', 'Перемотка вперёд'] },
 };
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
 
@@ -337,6 +342,14 @@ class ArcTVRemoteCard extends HTMLElement {
     const film = on ? this._film(r.lampa_player) : '';
     this._info.className = this._msg ? 'err' : film ? 'film' : '';
     this._info.textContent = this._msg || film || (on ? extra || 'телевизор включён' : 'телевизор выключен');
+    Object.keys(EPISODE).forEach((key) => {
+      const ep = EPISODE[key], b = this.shadowRoot.querySelector('[data-key=' + key + ']');
+      const [icon, label] = this._episode(ep) ? [ep.icon, ep.label] : ep.was;
+      if (!b || b.getAttribute('aria-label') === label) return;
+      b.setAttribute('aria-label', label);
+      const ic = document.createElement('ha-icon'); ic.setAttribute('icon', icon);
+      b.replaceChildren(ic);
+    });
     this._power.classList.toggle('on', on);
     this._power.setAttribute('aria-label', on ? 'Выключить: удерживать секунду' : 'Включить');
     [...this._top.children].forEach((b) => {
@@ -370,9 +383,16 @@ class ArcTVRemoteCard extends HTMLElement {
     if (done !== true) this._say('Чтобы выключить, держите секунду', 2500);
   }
 
+  _episode(ep) {
+    const p = this._isOn() ? this._state(this._room.lampa_player) : null;
+    return !!p && ['playing', 'paused'].includes(p.state) && !!((p.attributes || {}).supported_features & ep.bit);
+  }
+
   _key(name) {
     const r = this._room;
     if (!this._isOn(r)) { this._say('Телевизор выключен'); return; }
+    const ep = EPISODE[name];   // в Lampa идёт сериал и соседняя серия есть — ⏪ ⏩ переключают серии
+    if (ep && this._episode(ep)) { this._call('media_player', ep.service, { entity_id: r.lampa_player }); return; }
     this._call('remote', 'send_command', { entity_id: r.remote, command: [(r.keys && r.keys[name]) || KEYS[name]] });
   }
 
