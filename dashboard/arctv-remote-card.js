@@ -1,6 +1,6 @@
-// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.5.0, 26.12.2026).
+// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.6.0, 26.12.2026).
 // Кнопки идут в remote.send_command интеграции Samsung. Описание и пример настройки — README.md рядом.
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const HOLD_MS = 1000;
 const KEYS = {
   source: 'KEY_SOURCE', ttx: 'KEY_TTX_MIX', prech: 'KEY_PRECH', volup: 'KEY_VOLUP', voldown: 'KEY_VOLDOWN', mute: 'KEY_MUTE',
@@ -76,6 +76,8 @@ ha-icon{--mdc-icon-size:22px;pointer-events:none}
 .rock span{text-align:center;font-size:13px;font-weight:500}
 .mid{display:flex;flex-direction:column;justify-content:space-between;height:112px}
 .mid button{height:50px}
+.mid .act{color:#fff;border-color:#6db3f2;box-shadow:inset 0 0 0 1px #6db3f2,0 0 9px rgba(109,179,242,.35)}
+.mid .act ha-icon{color:#6db3f2}
 .ar,.ok{height:46px}
 .ar ha-icon{--mdc-icon-size:32px}
 .ok{font-size:17px;font-weight:500;box-shadow:inset 0 0 0 1px #8b9096,0 1px 2px #000}
@@ -340,6 +342,8 @@ class ArcTVRemoteCard extends HTMLElement {
     this._info.className = this._msg ? 'err' : film ? 'film' : '';
     this._info.textContent = this._msg || film || (on ? extra || 'телевизор включён' : 'телевизор выключен');
     Object.keys(SKIP).forEach((x) => { this.shadowRoot.querySelector('[data-key=' + x + ']').disabled = !this._skip(x); });
+    const mp = this._state(r.media_player), mute = this.shadowRoot.querySelector('[data-key=mute]'), muted = on && !!(mp && mp.attributes && mp.attributes.is_volume_muted);
+    mute.classList.toggle('act', muted); mute.setAttribute('aria-pressed', String(muted));   // звук выключен — кнопка светится
     this._power.classList.toggle('on', on);
     this._power.setAttribute('aria-label', on ? 'Выключить: удерживать секунду' : 'Включить');
     [...this._top.children].forEach((b) => {
