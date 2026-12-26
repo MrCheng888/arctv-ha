@@ -26,6 +26,7 @@ class ArcTVApi:
     def __init__(self, hass: HomeAssistant, url: str, key: str | None) -> None:
         self.url = url.rstrip("/")
         self.key = key or ""
+        self.hass = hass
         self.session = async_get_clientsession(hass)
 
     def _headers(self) -> dict[str, str]:
@@ -69,6 +70,8 @@ class ArcTVApi:
             return await r.json(content_type=None)
 
     async def notify(self, message: str, title: str | None = None, dev: str | None = None, color: str | None = None) -> None:
+        from .lampa import relay_message   # 1.5.0: на экране Lampa — показать и там
+        relay_message(self.hass, message, title, dev, color)
         body: dict[str, Any] = {"message": message}
         if color:
             body["color"] = color

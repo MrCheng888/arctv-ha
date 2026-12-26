@@ -154,10 +154,12 @@
         "title": "TV power",
         "description": "Pick each TV's entity from the Samsung Smart TV integration to get Turn on / Turn off and volume on the ArcTV media player (commands go to that entity). Empty — none.",
         "data": {
-          "lampa_tvs": "TVs with Lampa only"
+          "lampa_tvs": "TVs with Lampa only",
+          "door_camera": "Doorbell camera"
         },
         "data_description": {
-          "lampa_tvs": "No ArcTV app, but Lampa with the ArcTV plugin. Pick the TV entity; the room comes from its area."
+          "lampa_tvs": "No ArcTV app, but Lampa with the ArcTV plugin. Pick the TV entity; the room comes from its area.",
+          "door_camera": "Picture in the doorbell window over a film in Lampa. Empty — no picture."
         }
       }
     }

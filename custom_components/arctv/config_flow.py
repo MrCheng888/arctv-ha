@@ -11,7 +11,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.core import callback
 from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
 
-from .const import CONF_KEY, CONF_LAMPA_TVS, CONF_URL, DEFAULT_URL, DOMAIN
+from .const import CONF_DOOR_CAMERA, CONF_KEY, CONF_LAMPA_TVS, CONF_URL, DEFAULT_URL, DOMAIN
 from .coordinator import ArcTVApi, ArcTVError
 
 
@@ -60,7 +60,8 @@ class ArcTVOptionsFlow(OptionsFlow):
         cur = dict(entry.options.get("power") or {})
         if user_input is not None:
             power = {tid: user_input[n] for tid, n in names.items() if user_input.get(n)}
-            return self.async_create_entry(data={**entry.options, "power": power, CONF_LAMPA_TVS: user_input.get(CONF_LAMPA_TVS) or []})
+            return self.async_create_entry(data={**entry.options, "power": power, CONF_LAMPA_TVS: user_input.get(CONF_LAMPA_TVS) or [],
+                                                 CONF_DOOR_CAMERA: user_input.get(CONF_DOOR_CAMERA) or ""})
         fields: dict[Any, Any] = {}
         for tid, n in names.items():
             fields[vol.Optional(n, description={"suggested_value": cur.get(tid)})] = EntitySelector(
@@ -68,5 +69,8 @@ class ArcTVOptionsFlow(OptionsFlow):
             )
         fields[vol.Optional(CONF_LAMPA_TVS, description={"suggested_value": entry.options.get(CONF_LAMPA_TVS) or []})] = EntitySelector(
             EntitySelectorConfig(domain="media_player", multiple=True)
+        )
+        fields[vol.Optional(CONF_DOOR_CAMERA, description={"suggested_value": entry.options.get(CONF_DOOR_CAMERA) or None})] = EntitySelector(
+            EntitySelectorConfig(domain="camera")
         )
         return self.async_show_form(step_id="init", data_schema=vol.Schema(fields))

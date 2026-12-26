@@ -344,7 +344,13 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
         await _svc(hass, "media_player", "turn_on" if on else "turn_off", pw)
         return f"{name}: включаю телевизор" if on else f"{name}: выключаю телевизор"
     if tv and tv.get("only_lampa"):   # телевизор без ArcTV
-        if kind in ("notify", "start", "channel", "chnext", "chprev", "menu"):
+        if kind == "notify":   # 1.5.0: строка поверх Lampa
+            from .lampa import relay_message
+            msg = _clean_msg(slots.get("message"))
+            if not msg:
+                return "Какой текст показать?"
+            return f"{name}: " + ("показываю сообщение" if relay_message(hass, msg, None, tv_id, slots.get("color")) else "Lampa не на экране, показать негде")
+        if kind in ("start", "channel", "chnext", "chprev", "menu"):
             return f"{name}: на этом телевизоре нет Наталкиного кинозала"
         mp = (getattr(c, "power", None) or {}).get(tv_id)
     if kind == "notify":

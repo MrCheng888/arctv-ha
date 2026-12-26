@@ -13,6 +13,10 @@
 (pause, play, seek, seekby, next, prev, stop — тем же долгим опросом); плеер в HA — lampa_player.py. Новый телевизор:
 плагин с тем же адресом; без ArcTV — выбрать его в «Настроить» (lampa_tvs). Комнаты в код не вписаны.
 
+1.5.0 (решено пользователем 26.12): поверх Lampa — окно звонка (фильм на паузу, после звонка — дальше; дверь с телевизора
+не открывать) и строка сообщений (без паузы). Звонок — вызов rest_command.arctv_doorbell из автоматизации «Домофон
+Entrance» (ring / dismiss / end), сообщения — notify ArcTV и служба notify.arctv. Кадр — /arctv/lampa/frame.jpg.
+
 Состояния поиска: turning_on, opening → opened | busy | tv_off | no_plugin | manual | cancelled | error.
 """
 from __future__ import annotations
@@ -32,18 +36,22 @@ import voluptuous as vol
 
 from homeassistant.components import websocket_api
 from homeassistant.components.http import HomeAssistantView
+from homeassistant.const import EVENT_CALL_SERVICE
 from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN
 from .tvapps import OFF, app_ids, find_id, host_of, visible
 
 _LOGGER = logging.getLogger(__name__)
-VERSION = "1.1.0"          # версия плагина
+VERSION = "1.2.0"          # версия плагина
 KEY = DOMAIN + "_lampa"
 LIFE = 120                 # с, срок запроса
 ON_WAIT = 60               # с, ждём включения
 PLUGIN_WAIT = 60           # с, ждём плагин после появления Lampa на экране
 HOLD = 25                  # с, долгий опрос
+DOOR_SAFETY = 150          # с, нет «end» — окно закрыть (как на сервере)
+DOOR_CLOSE = {"open": 10}  # с, после открытия двери; после сброса или ответа — 20
+COLORS = ("red", "yellow", "green", "blue")
 FINAL = ("opened", "busy", "tv_off", "no_plugin", "manual", "cancelled", "error")
 
 
@@ -103,6 +111,8 @@ class Slot:
         self.cmds: list[dict] = []        # команды, ещё не отданные плагину
         self.acks: dict[str, asyncio.Future] = {}
         self.timer: Any = None
+        self.door_seq = 0                 # какое состояние звонка плагин уже подтвердил
+        self.door_at = 0.0
 
 
 class LampaHub:
@@ -113,6 +123,11 @@ class LampaHub:
         self._store: Any = None
         self.on_new: list[Callable[[str], None]] = []            # плагин отозвался впервые
         self._subs: dict[str, list[Callable[[], None]]] = {}     # изменилось состояние
+        self.camera = ""
+        self.door: dict = {"seq": 0, "on": False, "st": "", "at": 0}
+        self._door_timer: Any = None
+        self._frame: tuple[float, bytes] | None = None
+        self._frame_lock = asyncio.Lock()
 
     async def load(self) -> None:
         from homeassistant.helpers.storage import Store
@@ -374,18 +389,80 @@ class LampaHub:
             if item in s.cmds:
                 s.cmds.remove(item)   # не дошла — позже сама не сработает
 
+    # ----- домофон и сообщения поверх Lampa (1.5.0) -----
+    def door_event(self, event: str, reason: str = "") -> None:
+        """ring — звонок, dismiss — ответили / сбросили / открыли (окно ещё немного видно), end — убрать."""
+        d = self.door
+        if event == "ring":
+            d.update(on=True, st="", at=int(time.time()))
+            self._door_later(DOOR_SAFETY)
+        elif event == "dismiss" and d["on"]:
+            if d["st"] != "open":
+                d["st"] = "open" if reason == "open" else "answer" if reason == "intercom" else "hangup"
+            self._door_later(DOOR_CLOSE.get(d["st"], 20))
+        elif event == "end" and d["on"]:
+            d.update(on=False, st="")
+            self._frame = None
+            self._door_later(0)
+        else:
+            return
+        d["seq"] += 1
+        for s in self.slots.values():
+            s.wake.set()
+
+    def _door_later(self, sec: float) -> None:
+        if self._door_timer:
+            self._door_timer.cancel()
+        self._door_timer = self.hass.loop.call_later(sec, self.door_event, "end") if sec else None
+
+    async def frame(self) -> bytes | None:
+        """Кадр камеры — только пока идёт звонок; не чаще раза в 0,8 с на все телевизоры."""
+        if not self.door["on"] or not self.camera:
+            return None
+        async with self._frame_lock:
+            if self._frame and time.monotonic() - self._frame[0] < 0.8:
+                return self._frame[1]
+            from homeassistant.components.camera import async_get_image
+            try:
+                img = await async_get_image(self.hass, self.camera, timeout=5)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("ArcTV: кадр домофона: %s", err)
+                return None
+            self._frame = (time.monotonic(), img.content)
+            return img.content
+
+    def message(self, text: str, color: str | None, dev: str | None) -> bool:
+        """Строка внизу экрана там, где сейчас Lampa. True — хоть одному телевизору ушло."""
+        ok = False
+        for tv_id, s in self.slots.items():
+            if (dev is None or dev == tv_id) and self.connected(tv_id):
+                s.cmds.append({"id": os.urandom(6).hex(), "cmd": "msg", "v": {"text": text, "color": color if color in COLORS else ""}, "till": time.monotonic() + 30})
+                s.wake.set()
+                ok = True
+        return ok
+
     # ----- плагин -----
     def _give(self, s: Slot) -> dict | None:
-        if s.cmds:
-            return s.cmds.pop(0)
+        now = time.monotonic()
+        if s.door_seq != self.door["seq"] and now - s.door_at > 2:   # пока плагин не подтвердил — повторяем
+            s.door_at = now
+            d = self.door
+            return {"id": f"d{d['seq']}", "cmd": "door", "v": {"on": d["on"], "st": d["st"], "at": d["at"], "cam": bool(self.camera)}}
+        while s.cmds:
+            x = s.cmds.pop(0)
+            if x.get("till", now) >= now:
+                return {k: v for k, v in x.items() if k != "till"}
         r = s.req
         if not r or not r.offer or r.done.is_set() or time.monotonic() - r.sent_at < 1:
             return None
         r.sent_at = time.monotonic()
         return {"id": r.id, "q": r.query, "force": r.force}
 
-    async def poll(self, tv_id: str, ver: str = "") -> dict:
+    async def poll(self, tv_id: str, ver: str = "", first: bool = False) -> dict:
         s = self.slot(tv_id)
+        if first:   # Lampa только что открыли: идёт звонок — показать, старый конец звонка — не нужен
+            s.door_seq = 0 if self.door["on"] else self.door["seq"]
+            s.door_at = 0.0
         was = self.connected(tv_id)
         s.hidden, s.ver = False, ver[:20]
         if tv_id not in self.known:
@@ -421,12 +498,50 @@ class LampaHub:
     def ack(self, tv_id: str, rid: str, state: str) -> None:
         s = self.slot(tv_id)
         s.seen = time.monotonic()
+        if rid == f"d{self.door['seq']}":
+            s.door_seq = self.door["seq"]
+            s.door_at = 0.0
+            return
+        if rid.startswith("d") and rid[1:].isdigit():   # подтвердил прежнее состояние — новое отдать сразу
+            s.door_at = 0.0
+            s.wake.set()
+            return
         fut = s.acks.get(rid)
         if fut and not fut.done():
             fut.set_result(state if state in ("ok", "no", "idle") else "error")
             return
         if s.req and s.req.id == rid and state in ("opened", "busy", "error"):
             s.req.set(state)
+
+
+def clean_text(t: Any) -> str:
+    """Одна строка без эмодзи: Tizen не показывает строку с ними (как в notify.js сервера)."""
+    t = str(t or "")
+    for rx, to in (("[\u2764\u2763\U0001F493-\U0001F49F]", "\u2665"), ("[\u2705\u2714]", "\u2713"), ("[\u274C\u2716]", "\u2717"), ("[\u2B50\U0001F31F]", "\u2605"),
+                   ("[\U0001F600-\U0001F60A\U0001F642\U0001F917]", "\u263A"), ("[\U00010000-\U0010FFFF\uFE0E\uFE0F\u200D\u20E3]", "")):
+        t = re.sub(rx, to, t)
+    return re.sub(r"[\s\x00-\x1f\x7f]+", " ", t).strip()[:500]
+
+
+def relay_message(hass: HomeAssistant, message: Any, title: Any = None, dev: str | None = None, color: str | None = None) -> bool:
+    hub: LampaHub | None = hass.data.get(KEY)
+    text = clean_text(message)
+    head = clean_text(title)
+    if head and head != "Home Assistant":
+        text = f"{head}: {text}"
+    return bool(hub and text) and hub.message(text, color, dev)
+
+
+@callback
+def _on_service(hass: HomeAssistant, event: Any) -> None:
+    """Вызовы из автоматизаций: звонок домофона и служба notify.arctv (идут на сервер ArcTV мимо интеграции)."""
+    domain, service = event.data.get("domain"), event.data.get("service")
+    data = event.data.get("service_data") or {}
+    if domain == "rest_command" and service == "arctv_doorbell":
+        hass.data[KEY].door_event(str(data.get("event") or ""), str(data.get("reason") or ""))
+    elif domain == "notify" and service == "arctv":
+        extra = data.get("data") if isinstance(data.get("data"), dict) else {}
+        relay_message(hass, data.get("message"), data.get("title"), None, extra.get("color"))
 
 
 def cancel_search(hass: HomeAssistant, tv_id: str | None = None, pw: str | None = None) -> None:
@@ -475,7 +590,7 @@ class LampaJsView(HomeAssistantView):
 
 
 class LampaPollView(HomeAssistantView):
-    url = "/arctv/lampa/{what:poll|ack|state}"
+    url = "/arctv/lampa/{what:poll|ack|state|frame.jpg}"
     name = "arctv:lampa_poll"
     requires_auth = False
 
@@ -485,11 +600,14 @@ class LampaPollView(HomeAssistantView):
         if not tv:   # не наш телевизор — запросов не отдаём
             return web.Response(status=404, headers=HEADERS)
         tv_id = tv[1]["id"]
+        if what == "frame.jpg":
+            img = await hub.frame()
+            return web.Response(body=img, content_type="image/jpeg", headers=HEADERS) if img else web.Response(status=404, headers=HEADERS)
         if what == "ack":
             hub.ack(tv_id, request.query.get("id", ""), request.query.get("s", ""))
             out: dict = {}
         else:
-            out = await hub.poll(tv_id, request.query.get("v", ""))
+            out = await hub.poll(tv_id, request.query.get("v", ""), request.query.get("n") == "1")
         return web.Response(text=json.dumps(out, ensure_ascii=False), content_type="application/json", charset="utf-8", headers=HEADERS)
 
     async def post(self, request: web.Request, what: str) -> web.Response:
@@ -547,3 +665,8 @@ async def async_setup_lampa(hass: HomeAssistant) -> None:
     hass.http.register_view(LampaJsView())
     hass.http.register_view(LampaPollView())
     websocket_api.async_register_command(hass, ws_search)
+
+    @callback
+    def _heard(event: Any) -> None:
+        _on_service(hass, event)
+    hass.bus.async_listen(EVENT_CALL_SERVICE, _heard)
