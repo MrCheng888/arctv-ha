@@ -1,9 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.12.0, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.12.1, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.12.0';
+const VERSION = '1.12.1';
 const HOLD_MS = 500;    // питание (и включить, и выключить) «Стоп» и «Инфо» — удержанием
 const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
@@ -331,7 +331,7 @@ class ArcTVMusicCard extends HTMLElement {
     const inf = this._btn(k('info', 'mdi:information-outline', 'Инфо', 'Экранчик: удерживать полсекунды', 'inf'), null);
     this._holdable(inf, () => this._hold(inf, HOLD_MS, 'полсекунды', () => this._key('info')));
     card.append(this._row('c3 tr g', [k('prev', 'mdi:skip-previous', 'Канал −', 'Предыдущая запись или канал'), k('play', 'mdi:play-pause', null, 'Воспроизведение или пауза'), k('next', 'mdi:skip-next', 'Канал +', 'Следующая запись или канал'),
-      spk, stp, inf]));
+      spk, stp, k('sleep', 'mdi:sleep', 'Сон')]));
     const rock = document.createElement('div'), cap = document.createElement('span');
     rock.className = 'rock'; cap.textContent = 'Громк.';
     rock.append(this._vol('volup', 'mdi:plus', 'Громче'), cap, this._vol('voldown', 'mdi:minus', 'Тише'));
@@ -339,7 +339,7 @@ class ArcTVMusicCard extends HTMLElement {
     card.append(this._row('c3 g', [
       k('shuffle', 'mdi:shuffle-variant', 'Случайно'), k('up', 'mdi:menu-up', 'Частота +', 'Вверх, частота выше', 'ar'), k('repeat', 'mdi:repeat', 'Повтор'),
       k('left', 'mdi:menu-left', null, 'Влево', 'ar'), k('enter', null, 'ENTER', null, 'ok'), k('right', 'mdi:menu-right', null, 'Вправо', 'ar'),
-      k('back', 'mdi:undo-variant', 'Назад'), k('down', 'mdi:menu-down', 'Частота −', 'Вниз, частота ниже', 'ar'), k('sleep', 'mdi:sleep', 'Сон')]));
+      k('back', 'mdi:undo-variant', 'Назад'), k('down', 'mdi:menu-down', 'Частота −', 'Вниз, частота ниже', 'ar'), inf]));
     card.append(this._row('c3 dg g', [n('1', '. @ /'), n('2', 'ABC'), n('3', 'DEF'), n('4', 'GHI'), n('5', 'JKL'), n('6', 'MNO'), n('7', 'PQRS'), n('8', 'TUV'), n('9', 'WXYZ'),
       n('+10', 'a / A'), n('0', 'пробел'), k('clear', null, 'Стереть', null, 'txt')]));
     this._foot = document.createElement('div'); this._foot.className = 'foot';
