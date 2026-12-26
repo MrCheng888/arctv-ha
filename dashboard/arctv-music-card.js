@@ -1,10 +1,10 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.11.0, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.11.1, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.11.0';
-const HOLD_MS = 500;    // питание (и включить, и выключить) и «Стоп» — удержанием
+const VERSION = '1.11.1';
+const HOLD_MS = 500;    // питание (и включить, и выключить) «Стоп» и «Инфо» — удержанием
 const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
 const DIRECT = '/goform/formiPhoneAppDirect.xml?';
@@ -99,7 +99,7 @@ ha-icon{--mdc-icon-size:18px;color:#c9cdd2;pointer-events:none}
 .scr p+p+p{font-size:13px;font-weight:400;color:#d9a65a}
 .power{background:linear-gradient(#ee5a4e,#b9291f)}
 .power ha-icon{--mdc-icon-size:24px;color:#fff}
-.power::after,.spk::after,.stp::after{content:"";position:absolute;inset:0;background:#fff;opacity:.45;transform:scaleY(0);transform-origin:bottom}
+.power::after,.spk::after,.stp::after,.inf::after{content:"";position:absolute;inset:0;background:#fff;opacity:.45;transform:scaleY(0);transform-origin:bottom}
 .hold::after{transform:scaleY(1);transition:transform ${HOLD_MS}ms linear}
 .spk.hold::after{transition-duration:${SPK_MS}ms}
 .src button,.vv>button{height:52px}
@@ -342,7 +342,9 @@ class ArcTVMusicCard extends HTMLElement {
       k('back', 'mdi:undo-variant', 'Назад'), k('down', 'mdi:menu-down', 'Частота −', 'Вниз, частота ниже', 'ar'), k('setup', 'mdi:cog', 'Настройки')]));
     card.append(this._row('c3 dg g', [n('1', '. @ /'), n('2', 'ABC'), n('3', 'DEF'), n('4', 'GHI'), n('5', 'JKL'), n('6', 'MNO'), n('7', 'PQRS'), n('8', 'TUV'), n('9', 'WXYZ'),
       n('+10', 'a / A'), n('0', 'пробел'), k('clear', null, 'Стереть', null, 'txt')]));
-    card.append(this._row('c4 sm g', [k('shuffle', 'mdi:shuffle-variant', 'Случайно'), k('repeat', 'mdi:repeat', 'Повтор'), k('sleep', 'mdi:sleep', 'Сон'), k('info', 'mdi:information-outline', 'Инфо', 'Экранчик: показать или убрать')]));
+    const inf = this._btn(k('info', 'mdi:information-outline', 'Инфо', 'Экранчик: удерживать полсекунды', 'inf'), null);
+    this._holdable(inf, () => this._hold(inf, HOLD_MS, 'полсекунды', () => this._key('info')));
+    card.append(this._row('c4 sm g', [k('shuffle', 'mdi:shuffle-variant', 'Случайно'), k('repeat', 'mdi:repeat', 'Повтор'), k('sleep', 'mdi:sleep', 'Сон'), inf]));
     this._foot = document.createElement('div'); this._foot.className = 'foot';
     card.append(this._foot);
     root.append(st, card);
