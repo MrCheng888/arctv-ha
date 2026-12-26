@@ -1,6 +1,6 @@
 // ArcTV — плагин для Lampa (@VERSION@): поиск с телефона и голосом; что идёт, пауза, перемотка, серии — в Home Assistant;
 // окно звонка в дверь (фильм на паузу, потом дальше) и строка сообщений поверх фильма.
-// Ждёт команды от Home Assistant и сообщает ему состояние плеера. Кнопки пульта не трогает.
+// Ждёт команды от Home Assistant и сообщает ему состояние плеера. Кнопки пульта не трогает, кроме зелёной, красной и Return, пока на экране окно звонка.
 // Ставится в Lampa: Настройки → Расширения → Добавить плагин → @BASE@/arctv/lampa.js
 (function () {
   'use strict';
@@ -83,28 +83,39 @@
 
   // ----- поверх экрана: звонок в дверь и сообщения -----
   // Размеры — в vh: у Lampa разный масштаб страницы. Вид — как в «Наталкином кинозале»
-  var CSS = '#arctv-door{position:fixed;right:3vh;top:9vh;width:63vh;z-index:99990;background:rgba(8,10,14,.85);border:.2vh solid rgba(255,255,255,.35);color:#fff;font-family:inherit;display:none}' +
-    '#arctv-door .h{height:6vh;line-height:6vh;padding:0 2vh;font-size:3.2vh;border-bottom:.2vh solid rgba(255,255,255,.2)}' +
-    '#arctv-door .h b{float:right;font-weight:400;font-size:2.8vh;color:#cfd4da}' +
-    '#arctv-door .c{position:relative;margin:1.3vh 1.3vh 0;height:34vh;background:#000;overflow:hidden}' +
-    '#arctv-door .c img{position:absolute;left:0;top:0;width:100%;height:100%;visibility:hidden}' +
-    '#arctv-door .s{padding:1.4vh 2vh;font-size:3vh;line-height:4vh;text-align:center}' +
-    '#arctv-ntf{position:fixed;left:5.5vh;right:5.5vh;bottom:3vh;height:6vh;z-index:99991;background:rgba(8,10,14,.85);border:.2vh solid rgba(255,255,255,.35);color:#fff;display:none}' +
+  var CSS = '#arctv-door,#arctv-ntf{font-family:Roboto,Arial,"Helvetica Neue",sans-serif;font-weight:400;letter-spacing:normal;text-align:left;color:#fff;-webkit-box-sizing:border-box;box-sizing:border-box;border:.185vh solid rgba(255,255,255,.35);background:rgba(8,10,14,.75);display:none;position:fixed}' +
+    '#arctv-door{right:2.78vh;top:8.89vh;width:62.96vh;z-index:99990}' +
+    '#arctv-door .h{height:5.93vh;padding:0 2.04vh;border-bottom:.185vh solid rgba(255,255,255,.2);white-space:nowrap;background:rgba(8,10,14,.85)}' +
+    '#arctv-door svg{display:inline-block;vertical-align:top;width:2.96vh;height:2.96vh;margin:1.48vh 1.3vh 0 0}' +
+    '#arctv-door .n{display:inline-block;vertical-align:top;font-size:3.15vh;line-height:5.93vh}' +
+    '#arctv-door .a{float:right;font-size:2.78vh;line-height:5.93vh;color:#cfd4da}' +
+    '#arctv-door .d{float:right;width:1.48vh;height:1.48vh;margin:2.22vh 1.3vh 0 0;border-radius:50%;background:#e0245e}' +
+    '#arctv-door .c{position:relative;margin:1.3vh 1.3vh 0;height:33.89vh;background:#000;overflow:hidden}' +
+    '#arctv-door img{position:absolute;left:0;top:0;width:100%;height:100%;visibility:hidden}' +
+    '#arctv-door .w{position:absolute;left:0;right:0;top:14.8vh;text-align:center;font-size:2.59vh;color:#8a929c}' +
+    '#arctv-door .s{margin:1.3vh 1.3vh 0;padding:.93vh 1.67vh;font-size:2.96vh;line-height:4.26vh;text-align:center;background:rgba(255,255,255,.12)}' +
+    '#arctv-door .r{padding:1.3vh 2.04vh 1.67vh;font-size:2.59vh;line-height:4.44vh;color:#e8eaed;white-space:nowrap}' +
+    '#arctv-door .r span{display:inline-block;width:13.89vh;vertical-align:middle}' +
+    '#arctv-door i{display:inline-block;font-style:normal;min-width:6.11vh;padding:0 .93vh;margin-right:.93vh;border:.185vh solid rgba(255,255,255,.5);font-size:2.22vh;line-height:3.15vh;text-align:center;color:#fff;vertical-align:middle}' +
+    '#arctv-door u{display:inline-block;width:2.04vh;height:2.04vh;border-radius:50%;margin-right:.74vh;vertical-align:middle;background:#43a047}#arctv-door u.x{background:#e53935}' +
+    '#arctv-ntf{left:5.56vh;right:5.56vh;bottom:2.96vh;height:5.93vh;z-index:99991}' +
     '#arctv-ntf.up{bottom:26vh}' +
-    '#arctv-ntf .c{position:absolute;left:2.2vh;right:2.2vh;top:0;bottom:0;overflow:hidden}' +
-    '#arctv-ntf .t{position:absolute;left:0;top:0;white-space:nowrap;font-size:3vh;line-height:5.6vh}' +
-    '#arctv-ntf.red{border-color:#E24B4A;background:rgba(110,22,22,.9)}#arctv-ntf.yellow{border-color:#EFB027;background:rgba(100,68,8,.9)}' +
-    '#arctv-ntf.green{border-color:#6CB33A;background:rgba(32,72,14,.9)}#arctv-ntf.blue{border-color:#3D8FE0;background:rgba(14,48,96,.9)}';
+    '#arctv-ntf .c{position:absolute;left:2.22vh;right:2.22vh;top:0;bottom:0;overflow:hidden}' +
+    '#arctv-ntf .t{position:absolute;left:0;top:0;white-space:nowrap;font-size:2.96vh;line-height:5.56vh}' +
+    '#arctv-ntf.red,#arctv-ntf.yellow,#arctv-ntf.green,#arctv-ntf.blue{border-width:.28vh}' +
+    '#arctv-ntf.red{border-color:#E24B4A;background:rgba(110,22,22,.85)}#arctv-ntf.yellow{border-color:#EFB027;background:rgba(100,68,8,.85)}' +
+    '#arctv-ntf.green{border-color:#6CB33A;background:rgba(32,72,14,.85)}#arctv-ntf.blue{border-color:#3D8FE0;background:rgba(14,48,96,.85)}';
   var ui = null, bell = { on: false, at: 0, paused: false, cur: 0, busy: false, cam: false }, notes = [], note = false;
 
   function layer() {
     if (ui) return ui;
     var st = document.createElement('style'), d = document.createElement('div'), n = document.createElement('div');
     st.textContent = CSS; document.head.appendChild(st);
-    d.id = 'arctv-door'; d.innerHTML = '<div class="h"><b></b>Звонок в дверь</div><div class="c"><img><img></div><div class="s"></div>';
+    d.id = 'arctv-door'; d.innerHTML = '<div class="h"><svg viewBox="0 0 24 24"><path fill="#fff" d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11c0-3.1-1.6-5.6-4.5-6.3V4a1.5 1.5 0 0 0-3 0v.7C7.6 5.4 6 7.9 6 11v5l-2 2v1h16v-1z"/></svg><span class="n">Звонок в дверь</span><span class="a"></span><span class="d"></span></div>' +
+      '<div class="c"><img><img><div class="w">Картинка с камеры…</div></div><div class="f"></div>';
     n.id = 'arctv-ntf'; n.innerHTML = '<div class="c"><div class="t"></div></div>';
     document.body.appendChild(d); document.body.appendChild(n);
-    ui = { door: d, time: d.querySelector('b'), cam: d.querySelector('.c'), img: d.querySelectorAll('img'), st: d.querySelector('.s'), ntf: n, clip: n.querySelector('.c'), txt: n.querySelector('.t') };
+    ui = { door: d, time: d.querySelector('.a'), dot: d.querySelector('.d'), wait: d.querySelector('.w'), cam: d.querySelector('.c'), img: d.querySelectorAll('img'), foot: d.querySelector('.f'), ntf: n, clip: n.querySelector('.c'), txt: n.querySelector('.t') };
     return ui;
   }
 
@@ -113,22 +124,103 @@
   // Звонок: фильм на паузу; закончился — дальше, если паузу ставили мы и её с тех пор не снимали
   function door(v) {
     var u = layer(), p = video(), t = new Date((v.at || 0) * 1000), again = v.on && v.at !== bell.at;
+    if (v.on && v.at === bell.hidden) return;   // скрыли кнопкой Return — до следующего звонка
     if (!v.on) {
       u.door.style.display = 'none';
-      bell.on = false;
+      bell.on = false; bell.local = ''; unconfirm(); colors(false);
       if (bell.paused && p && p.paused) Lampa.PlayerVideo.play();
       bell.paused = false;
-      u.img[0].style.visibility = u.img[1].style.visibility = 'hidden';
+      u.img[0].style.visibility = u.img[1].style.visibility = 'hidden'; u.wait.style.display = '';
       return;
     }
     if (again && p && !p.paused) { Lampa.PlayerVideo.pause(); bell.paused = p; bell.t = Date.now(); }
     bell.on = true; bell.at = v.at; bell.cam = v.cam;
-    u.time.textContent = t.getHours() + ':' + ('0' + t.getMinutes()).slice(-2);
+    u.time.textContent = ('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2);
     u.cam.style.display = v.cam ? '' : 'none';
-    u.st.textContent = { open: 'Дверь открывается', answer: 'Ответили на домашней панели', hangup: 'Вызов завершён' }[v.st] || 'Кто-то пришёл';
+    if (again) { bell.local = ''; unconfirm(); }   // новый звонок — кнопки снова работают
+    bell.st = v.st || ''; bell.open = !!v.open; bell.hangup = !!v.hangup;
+    if (!canOpen()) unconfirm();
+    foot();
+    colors(true);
     u.door.style.display = 'block';
     frame();
   }
+
+  // ----- кнопки окна звонка — как в кинозале (door.js): зелёная дважды — открыть дверь, красная — сбросить вызов,
+  // Return — скрыть окно до следующего звонка. Дверь открывает Home Assistant и только пока идёт вызов.
+  var BACK = { 10009: 1, 8: 1, 27: 1, 461: 1, 88: 1 }, RED = 403, GREEN = 404, eat = 0, eatAt = 0, asked = null;
+  var STATUS = { open: 'Открываю дверь…', hangup: 'Вызов сброшен' };
+  function canOpen() { return bell.open && !bell.local && bell.st !== 'open'; }
+  function canHangup() { return bell.hangup && !bell.local && !bell.st; }
+  function unconfirm() { clearTimeout(asked); asked = null; }
+
+  function foot() {
+    var u = layer(), st = bell.local || STATUS[bell.st] || '', ret = '<div><span><i>Return</i></span>скрыть окно</div>', h;
+    u.dot.style.display = st ? 'none' : '';
+    if (asked) {
+      h = '<div class="s">Нажмите <u></u> ещё раз, чтобы открыть</div><div class="r">' + (canHangup() ? '<u class="x"></u>сбросить вызов &nbsp;&nbsp; ' : '') + '<i>Return</i>скрыть</div>';
+    } else {
+      h = (st ? '<div class="s">' + text(st) + '</div>' : '') + '<div class="r">' + (canOpen() ? '<div><span><u></u></span>открыть дверь</div>' : '') +
+        (canHangup() ? '<div><span><u class="x"></u></span>сбросить вызов</div>' : '') + ret + '</div>';
+    }
+    u.foot.innerHTML = h;
+  }
+
+  // Цветные кнопки телевизор отдаёт приложению только по просьбе — просим на время звонка
+  function colors(on) {
+    try { ['ColorF0Red', 'ColorF1Green'].forEach(function (k) { tizen.tvinputdevice[on ? 'registerKey' : 'unregisterKey'](k); }); } catch (e) { /* не Tizen */ }
+  }
+
+  function press(cmd) {
+    var x = new XMLHttpRequest(), at = bell.at, end = false;
+    function fin(err) {
+      if (end) return;
+      end = true;
+      if (at !== bell.at || !bell.on) return;
+      bell.local = err ? 'Не получилось: ' + err : '';   // дальше состояние пришлёт Home Assistant
+      foot();
+      if (err) setTimeout(function () { if (at === bell.at && bell.on) { bell.local = ''; foot(); } }, 4000);
+    }
+    unconfirm();
+    bell.local = cmd === 'open' ? 'Открываю дверь…' : 'Сбрасываю вызов…';
+    foot();
+    x.open('POST', BASE + '/arctv/lampa/door', true);
+    x.timeout = 10000;
+    x.onload = function () {
+      var r = {};
+      try { r = JSON.parse(x.responseText); } catch (e) { /* пустой ответ */ }
+      if (x.status === 200) bell.st = cmd;
+      fin(x.status === 200 ? '' : r.error || 'ответ ' + x.status);
+    };
+    x.onerror = x.ontimeout = function () { fin('нет связи с Home Assistant'); };
+    x.send(JSON.stringify({ cmd: cmd, at: at }));
+  }
+
+  // true — окно забрало кнопку; остальные работают как обычно
+  function button(c, held) {
+    if (BACK[c]) { bell.hidden = bell.at; door({ on: false }); return true; }
+    if (c === GREEN) {
+      if (held || !canOpen()) return true;   // удержание — не второе нажатие
+      if (asked) { press('open'); return true; }
+      asked = setTimeout(function () { asked = null; if (bell.on) foot(); }, 5000);
+      foot();
+      return true;
+    }
+    if (c === RED) { if (!held && canHangup()) press('hangup'); return true; }
+    if (asked) { unconfirm(); foot(); return true; }   // любая другая кнопка убирает «Нажмите ещё раз»
+    return false;
+  }
+
+  function key(e) {
+    var c = e.keyCode, held = eat === c && Date.now() - eatAt < 700;
+    if (e.type === 'keyup') { if (eat !== c) return; eat = 0; }
+    else {
+      if (!(held && !bell.on) && !(bell.on && button(c, held || !!e.repeat))) return;
+      eat = c; eatAt = Date.now();
+    }
+    e.preventDefault(); e.stopImmediatePropagation();
+  }
+  window.addEventListener('keydown', key, true); window.addEventListener('keyup', key, true);
 
   // Кадр грузится в скрытую картинку и показывается готовым — без мигания
   function frame() {
@@ -137,7 +229,7 @@
     function done(ok) {
       if (end) return;
       end = true; bell.busy = false; clearTimeout(limit);
-      if (ok && bell.on) { next.style.visibility = 'visible'; u.img[bell.cur].style.visibility = 'hidden'; bell.cur = 1 - bell.cur; }
+      if (ok && bell.on) { next.style.visibility = 'visible'; u.img[bell.cur].style.visibility = 'hidden'; bell.cur = 1 - bell.cur; u.wait.style.display = 'none'; }
       setTimeout(frame, 1000);
     }
     var limit = setTimeout(function () { done(false); }, 8000);
@@ -222,6 +314,7 @@
     report();
   });
   // паузу после звонка сняли сами или включили другое — потом не трогать
+  setInterval(function () { if (bell.on) { var s = layer().dot.style; s.visibility = s.visibility === 'hidden' ? 'visible' : 'hidden'; } }, 700);
   setInterval(function () { var p = bell.paused && video(); if (bell.paused && Date.now() - bell.t > 3000 && (p !== bell.paused || !p.paused)) bell.paused = false; report(); }, 1000);
   loop();
 })();

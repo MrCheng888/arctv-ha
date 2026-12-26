@@ -13,8 +13,8 @@
 (pause, play, seek, seekby, next, prev, stop — тем же долгим опросом); плеер в HA — lampa_player.py. Новый телевизор:
 плагин с тем же адресом; без ArcTV — выбрать его в «Настроить» (lampa_tvs). Комнаты в код не вписаны.
 
-1.5.0 (решено пользователем 26.12): поверх Lampa — окно звонка (фильм на паузу, после звонка — дальше; дверь с телевизора
-не открывать) и строка сообщений (без паузы). Звонок — вызов rest_command.arctv_doorbell из автоматизации «Домофон
+1.5.0 (решено пользователем 26.12): поверх Lampa — окно звонка (фильм на паузу, после звонка — дальше; вид и кнопки как в
+кинозале: зелёная дважды — открыть дверь, красная — сбросить вызов, Return — скрыть; POST /arctv/lampa/door → скрипты HA) и строка сообщений (без паузы). Звонок — вызов rest_command.arctv_doorbell из автоматизации «Домофон
 Entrance» (ring / dismiss / end), сообщения — notify ArcTV и служба notify.arctv. Кадр — /arctv/lampa/frame.jpg.
 
 Состояния поиска: turning_on, opening → opened | busy | tv_off | no_plugin | manual | cancelled | error.
@@ -124,6 +124,7 @@ class LampaHub:
         self.on_new: list[Callable[[str], None]] = []            # плагин отозвался впервые
         self._subs: dict[str, list[Callable[[], None]]] = {}     # изменилось состояние
         self.camera = ""
+        self.scripts: dict[str, str] = {}   # open / hangup — скрипты HA для кнопок окна звонка
         self.door: dict = {"seq": 0, "on": False, "st": "", "at": 0}
         self._door_timer: Any = None
         self._frame: tuple[float, bytes] | None = None
@@ -398,7 +399,7 @@ class LampaHub:
             self._door_later(DOOR_SAFETY)
         elif event == "dismiss" and d["on"]:
             if d["st"] != "open":
-                d["st"] = "open" if reason == "open" else "answer" if reason == "intercom" else "hangup"
+                d["st"] = "open" if reason == "open" else "hangup"
             self._door_later(DOOR_CLOSE.get(d["st"], 20))
         elif event == "end" and d["on"]:
             d.update(on=False, st="")
@@ -409,6 +410,26 @@ class LampaHub:
         d["seq"] += 1
         for s in self.slots.values():
             s.wake.set()
+
+    async def door_cmd(self, cmd: str, at: Any) -> str:
+        """Кнопка в окне звонка: open — открыть дверь, hangup — сбросить вызов (lib/door.js сервера). '' — выполнено."""
+        d, script = self.door, self.scripts.get(cmd)
+        if not script:
+            return "кнопка не настроена"
+        if not d["on"] or at != d["at"]:   # дверь — только пока идёт именно этот вызов
+            return "вызова нет"
+        if d["st"] == "open" or (cmd == "hangup" and d["st"] == "hangup"):
+            return ""
+        try:
+            if not self.hass.states.get(script):
+                raise ValueError(f"нет {script}")
+            await self.hass.services.async_call("script", "turn_on", {"entity_id": script}, blocking=True)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("ArcTV: домофон, %s: %s", cmd, err)
+            return "скрипт не запустился"
+        if d["on"] and d["at"] == at:   # скрипт и сам пришлёт dismiss
+            self.door_event("dismiss", cmd)
+        return ""
 
     def _door_later(self, sec: float) -> None:
         if self._door_timer:
@@ -447,7 +468,8 @@ class LampaHub:
         if s.door_seq != self.door["seq"] and now - s.door_at > 2:   # пока плагин не подтвердил — повторяем
             s.door_at = now
             d = self.door
-            return {"id": f"d{d['seq']}", "cmd": "door", "v": {"on": d["on"], "st": d["st"], "at": d["at"], "cam": bool(self.camera)}}
+            return {"id": f"d{d['seq']}", "cmd": "door", "v": {"on": d["on"], "st": d["st"], "at": d["at"], "cam": bool(self.camera),
+                                                               "open": bool(self.scripts.get("open")), "hangup": bool(self.scripts.get("hangup"))}}
         while s.cmds:
             x = s.cmds.pop(0)
             if x.get("till", now) >= now:
@@ -590,7 +612,7 @@ class LampaJsView(HomeAssistantView):
 
 
 class LampaPollView(HomeAssistantView):
-    url = "/arctv/lampa/{what:poll|ack|state|frame.jpg}"
+    url = "/arctv/lampa/{what:poll|ack|state|door|frame.jpg}"
     name = "arctv:lampa_poll"
     requires_auth = False
 
@@ -613,7 +635,7 @@ class LampaPollView(HomeAssistantView):
     async def post(self, request: web.Request, what: str) -> web.Response:
         hub: LampaHub = request.app["hass"].data[KEY]
         tv = hub.by_ip(request.remote)
-        if not tv or what != "state":
+        if not tv or what not in ("state", "door"):
             return web.Response(status=404, headers=HEADERS)
         if (request.content_length or 0) > 8192:
             return web.Response(status=413, headers=HEADERS)
@@ -623,6 +645,12 @@ class LampaPollView(HomeAssistantView):
             data = None
         if not isinstance(data, dict):
             return web.Response(status=400, headers=HEADERS)
+        if what == "door":
+            cmd = data.get("cmd")
+            err = await hub.door_cmd(cmd, data.get("at")) if cmd in ("open", "hangup") else "неизвестная кнопка"
+            _LOGGER.info("ArcTV: домофон, %s с телевизора %s: %s", cmd, tv[1]["id"], err or "ок")
+            return web.Response(status=409 if err else 200, text=json.dumps({"error": err} if err else {"ok": True}, ensure_ascii=False),
+                                content_type="application/json", charset="utf-8", headers=HEADERS)
         hub.state(tv[1]["id"], data)
         return web.Response(text="{}", content_type="application/json", headers=HEADERS)
 

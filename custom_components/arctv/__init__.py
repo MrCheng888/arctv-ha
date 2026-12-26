@@ -127,8 +127,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry) -> boo
     from homeassistant.helpers.event import async_call_later, async_track_time_interval
     from .intents import SentencesWriter, async_setup_intents
     async_setup_intents(hass)
-    from .const import CONF_DOOR_CAMERA
+    from .const import CONF_DOOR_CAMERA, CONF_DOOR_HANGUP, CONF_DOOR_OPEN
     hass.data["arctv_lampa"].camera = entry.options.get(CONF_DOOR_CAMERA) or ""
+    hass.data["arctv_lampa"].scripts = {"open": entry.options.get(CONF_DOOR_OPEN) or "", "hangup": entry.options.get(CONF_DOOR_HANGUP) or ""}
     writer = SentencesWriter(hass)
 
     async def _sentences(_now=None) -> None:
