@@ -1,9 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.7.0, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.8.0, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.7.0';
+const VERSION = '1.8.0';
 const HOLD_MS = 500;    // питание — удержанием: и включить, и выключить
 const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
@@ -218,7 +218,7 @@ class ArcTVMusicCard extends HTMLElement {
 
     const pw = this._power = this._btn({ icon: 'mdi:power', label: 'Питание', cls: 'power' }, null);
     this._holdable(pw, () => this._holdStart());
-    card.append(this._row('c4', [k('eject', 'mdi:eject', 'Лоток'), k('sleep', 'mdi:sleep', 'Сон'), k('clock', 'mdi:clock-outline', 'Часы'), pw]));
+    card.append(this._row('c4', [k('eject', 'mdi:eject', 'Лоток'), k('clock', 'mdi:clock-outline', 'Часы'), k('dimmer', 'mdi:brightness-6', 'Яркость'), pw]));
 
     card.append(this._row('c3 src g', [k('radio', 'mdi:web', 'Интернет-\nрадио'), k('usb', 'mdi:usb', 'USB'), k('server', 'mdi:server-network', 'Музыкальные\nсерверы'),
       k('tuner', 'mdi:radio-tower', 'Тюнер'), k('analog', 'mdi:audio-input-rca', 'Аналоговый\nвход'), k('optical', 'mdi:toslink', 'Оптический\nвход')]));
@@ -237,7 +237,7 @@ class ArcTVMusicCard extends HTMLElement {
       k('back', 'mdi:undo-variant', 'Назад'), k('down', 'mdi:menu-down', 'Частота −', 'Вниз, частота ниже', 'ar'), k('setup', 'mdi:cog', 'Настройки')]));
     card.append(this._row('c3 dg g', [n('1', '. @ /'), n('2', 'ABC'), n('3', 'DEF'), n('4', 'GHI'), n('5', 'JKL'), n('6', 'MNO'), n('7', 'PQRS'), n('8', 'TUV'), n('9', 'WXYZ'),
       n('+10', 'a / A'), n('0', 'пробел'), k('clear', null, 'Стереть', null, 'txt')]));
-    card.append(this._row('c4 sm g', [k('shuffle', 'mdi:shuffle-variant', 'Случайно'), k('repeat', 'mdi:repeat', 'Повтор'), k('dimmer', 'mdi:brightness-6', 'Яркость'), k('info', 'mdi:information-outline', 'Инфо')]));
+    card.append(this._row('c4 sm g', [k('shuffle', 'mdi:shuffle-variant', 'Случайно'), k('repeat', 'mdi:repeat', 'Повтор'), k('sleep', 'mdi:sleep', 'Сон'), k('info', 'mdi:information-outline', 'Инфо')]));
     this._foot = document.createElement('div'); this._foot.className = 'foot';
     card.append(this._foot);
     root.append(st, card);
