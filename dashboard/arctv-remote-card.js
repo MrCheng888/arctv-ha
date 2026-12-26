@@ -1,7 +1,7 @@
-// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.6.0, 26.12.2026).
+// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.7.0, 26.12.2026).
 // Кнопки идут в remote.send_command интеграции Samsung. Описание и пример настройки — README.md рядом.
-const VERSION = '1.6.0';
-const HOLD_MS = 1000;
+const VERSION = '1.7.0';
+const HOLD_MS = 500;   // питание — удержанием: и включить, и выключить
 const KEYS = {
   source: 'KEY_SOURCE', ttx: 'KEY_TTX_MIX', prech: 'KEY_PRECH', volup: 'KEY_VOLUP', voldown: 'KEY_VOLDOWN', mute: 'KEY_MUTE',
   list: 'KEY_CH_LIST', chup: 'KEY_CHUP', chdown: 'KEY_CHDOWN', menu: 'KEY_MENU', home: 'KEY_HOME', guide: 'KEY_GUIDE',
@@ -48,7 +48,7 @@ ha-icon{--mdc-icon-size:22px;pointer-events:none}
 .name span.film{white-space:pre}
 .name span.err{color:#ff9a94;white-space:normal}
 .head .power{width:48px;height:48px;border-radius:50%;background:linear-gradient(#ee4b40,#c22a21);box-shadow:inset 0 1px 0 #ff9a94,0 1px 2px #000;color:#fff}
-.power.on::after{content:"";position:absolute;inset:0;background:#fff;opacity:.45;transform:scaleY(0);transform-origin:bottom}
+.power::after{content:"";position:absolute;inset:0;background:#fff;opacity:.45;transform:scaleY(0);transform-origin:bottom}
 .power.hold::after{transform:scaleY(1);transition:transform ${HOLD_MS}ms linear}
 .top{gap:9px;margin-top:7px}
 .top button{height:38px}
@@ -345,7 +345,7 @@ class ArcTVRemoteCard extends HTMLElement {
     const mp = this._state(r.media_player), mute = this.shadowRoot.querySelector('[data-key=mute]'), muted = on && !!(mp && mp.attributes && mp.attributes.is_volume_muted);
     mute.classList.toggle('act', muted); mute.setAttribute('aria-pressed', String(muted));   // звук выключен — кнопка светится
     this._power.classList.toggle('on', on);
-    this._power.setAttribute('aria-label', on ? 'Выключить: удерживать секунду' : 'Включить');
+    this._power.setAttribute('aria-label', (on ? 'Выключить' : 'Включить') + ': удерживать полсекунды');
     [...this._top.children].forEach((b) => {
       const s = this._state(b._t.entity);
       b.disabled = !!this._hass && (!s || s.state === 'unavailable');
@@ -355,17 +355,15 @@ class ArcTVRemoteCard extends HTMLElement {
 
   _holdStart() {
     if (!this._hass || this._holdT) return;
-    if (!this._isOn()) {
-      if (this._room.can_turn_on) { this._say('включаю…', 6000); this._call('media_player', 'turn_on', { entity_id: this._room.media_player }); }
-      else this._say('Включается только своим пультом');
-      return;
-    }
+    const on = this._isOn();
+    if (!on && !this._room.can_turn_on) { this._say('Включается только своим пультом'); return; }
     const target = this._room.media_player;   // комнату не сменить посреди удержания
     this._power.classList.add('hold');
     this._holdT = setTimeout(() => {
       this._holdEnd(true);
       this._haptic('success');
-      this._call('media_player', 'turn_off', { entity_id: target });
+      if (!on) this._say('включаю…', 6000);
+      this._call('media_player', on ? 'turn_off' : 'turn_on', { entity_id: target });
     }, HOLD_MS);
   }
 
@@ -374,7 +372,7 @@ class ArcTVRemoteCard extends HTMLElement {
     clearTimeout(this._holdT);
     this._holdT = null;
     this._power.classList.remove('hold');
-    if (done !== true) this._say('Чтобы выключить, держите секунду', 2500);
+    if (done !== true) this._say('Держите кнопку полсекунды', 2500);
   }
 
   // Чей плеер переключать: играющая Lampa, иначе играющий Кинозал; '' — переключать нечего
