@@ -1,9 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.9.0, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.9.1, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.9.0';
+const VERSION = '1.9.1';
 const HOLD_MS = 500;    // питание — удержанием: и включить, и выключить
 const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
@@ -514,7 +514,7 @@ class ArcTVMusicCard extends HTMLElement {
     if (!m.has(id)) {
       const r = await this._hass.callWS({ type: 'media_source/browse_media', media_content_id: id });
       m.set(id, (r.children || []).filter((x) => !/^[#@.](?:recycle|eadir|$)/i.test(x.title)));
-      if (m.size > 60) m.delete(m.keys().next().value);
+      if (m.size > 500) m.delete(m.keys().next().value);
     }
     return m.get(id);
   }
@@ -578,7 +578,7 @@ class ArcTVMusicCard extends HTMLElement {
     d.className = 'it'; im.className = 'im'; tx.className = 'tx';
     d.dataset.id = x.media_content_id;
     tx.textContent = fix(x.title);
-    this._art(im, x.thumbnail, x.icon || (dir ? 'mdi:folder-music' : 'mdi:music-note'));
+    this._art(im, x.thumbnail || (dir && !x.icon ? x.media_content_id : ''), x.icon || (dir ? 'mdi:folder-music' : 'mdi:music-note'));
     const b = this._btn({}, () => { if (dir) this._into(x); else this._play(tracks, tracks.indexOf(x)); });
     b.append(im, tx);
     d.append(b);
@@ -588,12 +588,23 @@ class ArcTVMusicCard extends HTMLElement {
   _big(p, l) {
     const d = document.createElement('div'), im = document.createElement('div'), r = document.createElement('div'), t = l.filter((x) => x.can_play && !x.can_expand);
     d.className = 'big'; im.className = 'im';
-    this._art(im, p.img || (t[0] && t[0].thumbnail), 'mdi:album');
+    this._art(im, p.img || (t[0] && t[0].thumbnail) || p.id, 'mdi:album');
     const go = this._btn({ icon: 'mdi:play', text: 'Включить всё', cls: 'go' }, () => this._all(p, false)), sh = this._btn({ icon: 'mdi:shuffle-variant', text: 'Вперемешку' }, () => this._all(p, true));
     if (t.length) { const n = document.createElement('p'); n.textContent = songs(t.length); r.append(n); }
     r.append(go, sh);
     d.append(im, r);
     return d;
+  }
+
+  // У папки своей обложки часто нет — взять у первой песни внутри. Не больше четырёх вопросов серверу сразу
+  async _inside(id, deep = 2) {
+    const l = await this._dir(id), x = l.find((y) => y.thumbnail) || null, d = l.find((y) => y.can_expand);
+    return x ? x.thumbnail : d && deep ? this._inside(d.media_content_id, deep - 1) : '';
+  }
+  async _picture(id) {
+    while ((this._asks || 0) >= 4) await new Promise((ok) => (this._line || (this._line = [])).push(ok));
+    this._asks = (this._asks || 0) + 1;
+    try { return await this._inside(id); } finally { this._asks -= 1; const n = this._line && this._line.shift(); if (n) n(); }
   }
 
   // Обложки отдаёт HA (снаружи дома NAS не видно), грузим только видимые
@@ -602,8 +613,9 @@ class ArcTVMusicCard extends HTMLElement {
     if (!url) return;
     const m = this._arts || (this._arts = new Map());
     const put = (b) => { if (b) { el.textContent = ''; el.style.backgroundImage = 'url("' + b + '")'; } };
+    const from = () => (/^media-source:/.test(url) ? this._picture(url) : Promise.resolve(url));
     const load = () => {
-      if (!m.has(url)) m.set(url, this._hass.fetchWithAuth('/api/arctv/art?u=' + encodeURIComponent(url)).then((r) => (r.ok ? r.blob() : null)).then((b) => b && URL.createObjectURL(b)).catch(() => { m.delete(url); return null; }));
+      if (!m.has(url)) m.set(url, from().then((u) => (u ? this._hass.fetchWithAuth('/api/arctv/art?u=' + encodeURIComponent(u)) : { ok: false })).then((r) => (r.ok ? r.blob() : null)).then((b) => b && URL.createObjectURL(b)).catch(() => { m.delete(url); return null; }));
       m.get(url).then(put);
     };
     if (!this._io) this._io = new IntersectionObserver((e) => e.forEach((x) => { if (x.isIntersecting) { this._io.unobserve(x.target); x.target._load(); } }), { root: this._ls, rootMargin: '300px' });
