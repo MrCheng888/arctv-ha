@@ -305,6 +305,8 @@ async def launch_app(hass: HomeAssistant, c: Any, tv: dict, want: str) -> str:
         else:
             hass.async_create_background_task(_source_when_on(hass, pw, app or want), "arctv_app")
         return f"{name}: включаю телевизор, потом {app or want}"
+    from .saver import wake
+    await wake(hass, c, tv_id)
     if aid:
         await _svc(hass, "media_player", "play_media", pw, media_content_type="app", media_content_id=aid)
         return f"{name}: {app or want}"

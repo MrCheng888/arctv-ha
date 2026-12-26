@@ -107,6 +107,8 @@ class Slot:
         self.seen = 0.0
         self.hidden = False               # Lampa свёрнута
         self.ver = ""                     # версия плагина на телевизоре
+        self.look: tuple = ()
+        self.changed = 0.0                # когда менялось то, что на экране Lampa
         self.play: dict = {}              # что идёт: st, t, s, e, pos, dur, at …
         self.cmds: list[dict] = []        # команды, ещё не отданные плагину
         self.acks: dict[str, asyncio.Future] = {}
@@ -180,6 +182,10 @@ class LampaHub:
             s.req.set("cancelled")
         s.req = s.task = None
 
+    async def _wake(self, c: Any, tv: dict) -> None:
+        from .saver import wake
+        await wake(self.hass, c, tv["id"])
+
     def _connected(self, s: Slot) -> bool:
         return not s.hidden and self._recent(s)
 
@@ -243,6 +249,7 @@ class LampaHub:
         if was_off:
             req.set("turning_on")
         elif await shown() or (aid is None and self._connected(s)):
+            await self._wake(c, tv)
             self._offer(s, req)
             if await self._wait(req, 3):
                 return
@@ -347,6 +354,8 @@ class LampaHub:
             return int(v) if isinstance(v, (int, float)) and 0 < v < 10**6 else 0
         s = self.slot(tv_id)
         st = data.get("st")
+        if not s.changed or (st, str(data.get("t") or "")) != s.look:
+            s.look, s.changed = (st, str(data.get("t") or "")), time.monotonic()
         s.hidden = st == "hidden"
         if not s.hidden:
             s.seen = time.monotonic()
@@ -375,6 +384,10 @@ class LampaHub:
         """Команда плееру Lampa: ok | no (нельзя) | idle (ничего не идёт) | error | timeout."""
         if not self.connected(tv_id):
             return "timeout"
+        if cmd != "pause":   # после долгой паузы поверх Lampa скринсейвер
+            x = next((x for x in self._all() if x[1]["id"] == tv_id), None)
+            if x:
+                await self._wake(x[0], x[1])
         s = self.slot(tv_id)
         rid = os.urandom(6).hex()
         fut = s.acks[rid] = self.hass.loop.create_future()

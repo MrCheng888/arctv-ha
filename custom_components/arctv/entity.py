@@ -167,6 +167,9 @@ async def send_command(coordinator: ArcTVCoordinator, dev: str, cmd: str, **args
     from .coordinator import ArcTVError
     if await _wake_saver(coordinator, dev, cmd):
         return
+    if cmd in SHOW_CMDS:
+        from .saver import wake   # Tizen
+        await wake(coordinator.hass, coordinator, dev)
     try:
         await coordinator.api.command(dev, cmd, **args)
     except ArcTVError as err:

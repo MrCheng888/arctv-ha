@@ -1,9 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.10.0, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.11.0, 26.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.10.0';
+const VERSION = '1.11.0';
 const HOLD_MS = 500;    // питание (и включить, и выключить) и «Стоп» — удержанием
 const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
@@ -42,7 +42,7 @@ for (let i = 0; i < 10; i++) COMMANDS['n' + i] = cd('tenkey', i);
 const SPK = { 1: 'A', 2: 'B', 3: 'A + B' };
 const PLAY = { prev: 'media_previous_track', play: 'media_play_pause', stop: 'media_stop', next: 'media_next_track' };
 // По сети таких команд у аппарата нет: кнопки серые, пока в настройке карточки (commands) не появится своя команда, например ИК
-const OFF = ['favadd', 'fav', 'queue', 'option', 'info', 'volab', 'setup'];
+const OFF = ['favadd', 'fav', 'queue', 'option', 'volab', 'setup'];
 
 // ----- музыка с NAS -----
 // Старые теги в cp1251 сервер показывает как «Àãàòà Êðèñòè» — вернуть русские буквы. Björk и Motörhead не трогать: там таких букв мало
@@ -90,6 +90,7 @@ ha-icon{--mdc-icon-size:18px;color:#c9cdd2;pointer-events:none}
 .scr{display:grid;grid-template-columns:auto minmax(0,1fr);gap:11px;align-items:center;padding:10px;border-radius:12px;background:linear-gradient(#050607,#0c0e10);border:1px solid #000;box-shadow:inset 0 2px 8px #000,0 1px 0 #4a4e53;color:#ffc772}
 .scr p{min-height:1.25em;line-height:1.25}
 .scr>*{transition:opacity .4s}
+.scr[hidden]{display:none}
 .scr.off>*{opacity:0}   /* погас, но место держит — кнопки не прыгают */
 .cv{width:56px;height:56px;border-radius:7px;background:#23262a center/cover no-repeat;display:flex;align-items:center;justify-content:center}
 .cv ha-icon{--mdc-icon-size:28px;color:#ffc772}
@@ -311,7 +312,7 @@ class ArcTVMusicCard extends HTMLElement {
     nm.append(this._name, this._info);
     card.append(nm);
 
-    const scr = this._scr = document.createElement('div'); scr.className = 'scr off';
+    const scr = this._scr = document.createElement('div'); scr.className = 'scr off'; scr.hidden = this._noScr();
     this._cover = document.createElement('div'); this._cover.className = 'cv';
     const tx = document.createElement('div');
     this._lines = [0, 1, 2].map(() => { const p = document.createElement('p'); tx.append(p); return p; });
@@ -341,7 +342,7 @@ class ArcTVMusicCard extends HTMLElement {
       k('back', 'mdi:undo-variant', 'Назад'), k('down', 'mdi:menu-down', 'Частота −', 'Вниз, частота ниже', 'ar'), k('setup', 'mdi:cog', 'Настройки')]));
     card.append(this._row('c3 dg g', [n('1', '. @ /'), n('2', 'ABC'), n('3', 'DEF'), n('4', 'GHI'), n('5', 'JKL'), n('6', 'MNO'), n('7', 'PQRS'), n('8', 'TUV'), n('9', 'WXYZ'),
       n('+10', 'a / A'), n('0', 'пробел'), k('clear', null, 'Стереть', null, 'txt')]));
-    card.append(this._row('c4 sm g', [k('shuffle', 'mdi:shuffle-variant', 'Случайно'), k('repeat', 'mdi:repeat', 'Повтор'), k('sleep', 'mdi:sleep', 'Сон'), k('info', 'mdi:information-outline', 'Инфо')]));
+    card.append(this._row('c4 sm g', [k('shuffle', 'mdi:shuffle-variant', 'Случайно'), k('repeat', 'mdi:repeat', 'Повтор'), k('sleep', 'mdi:sleep', 'Сон'), k('info', 'mdi:information-outline', 'Инфо', 'Экранчик: показать или убрать')]));
     this._foot = document.createElement('div'); this._foot.className = 'foot';
     card.append(this._foot);
     root.append(st, card);
@@ -397,6 +398,7 @@ class ArcTVMusicCard extends HTMLElement {
     }
     OFF.forEach((x) => { this.shadowRoot.querySelector('[data-key=' + x + ']').disabled = !(d.commands && d.commands[x]) && !(d.radio && (x === 'fav' || x === 'favadd')); });
     this.shadowRoot.querySelector('[data-key=music]').disabled = !(d.dlna && d.library);
+    this.shadowRoot.querySelector('[data-key=info]').classList.toggle('act', !this._scr.hidden);
     ['shuffle', 'repeat'].forEach((x) => this.shadowRoot.querySelector('[data-key=' + x + ']').classList.toggle('act', nas && !!Q[x] && Q[x] !== 'off'));
     Object.keys(SOURCES).forEach((x) => this.shadowRoot.querySelector('[data-key=' + x + ']').classList.toggle('act', !!src && this._sources(x).includes(src)));
     this._power.classList.toggle('on', on);
@@ -418,11 +420,19 @@ class ArcTVMusicCard extends HTMLElement {
     return x ? x.name.replace(/^[#\s]+/, '') : 'Радио';
   }
 
+  _noScr() { try { return localStorage.getItem('arctv-music-screen') === '0'; } catch (e) { return false; } }
+
   _source(a) { const x = this._real.src || a.source || ''; return NAMES[x] || x; }
   _muted() { const s = this._state(this._dev.media_player); return this._real.mute !== undefined ? this._real.mute : !!(s && s.attributes.is_volume_muted); }
   _sources(key) { const x = (this._dev.sources || {})[key]; return x ? [].concat(x) : SOURCES[key]; }
 
   _key(key) {
+    if (key === 'info' && !(this._dev.commands || {}).info) {   // открыть или закрыть экранчик; телефон помнит (решено 26.12)
+      this._scr.hidden = !this._scr.hidden;
+      try { localStorage.setItem('arctv-music-screen', this._scr.hidden ? '0' : '1'); } catch (e) { /* хранилище недоступно */ }
+      this._update();
+      return;
+    }
     if (this._dev.radio && !(this._dev.commands || {})[key]) {   // станции можно смотреть и при выключенном аппарате
       if (key === 'fav') { this._open('fav'); return; }
       if (key === 'favadd') { this._star(); return; }

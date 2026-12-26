@@ -445,6 +445,9 @@ class ArcTVPlayer(ArcTVTvEntity, MediaPlayerEntity):
                 _LOGGER.info("ArcTV: %s не включился за 45 с — приложение не запускаем", self.tv.get("name"))
                 return
             await asyncio.sleep(4)   # телевизор ещё загружает домашний экран
+        if not was_off:
+            from .saver import wake
+            await wake(self.hass, self.coordinator, self.tv_id)
         try:
             await self._launch_app()
         except HomeAssistantError as err:
