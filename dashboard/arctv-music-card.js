@@ -1,0 +1,286 @@
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.0.0, 26.12.2026). Пара к arctv-remote-card.
+// Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — denonavr.get_command.
+// Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
+const VERSION = '1.0.0';
+const HOLD_MS = 1000;
+const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
+const DIRECT = '/goform/formiPhoneAppDirect.xml?';
+// Источники: несколько имён — каждое нажатие выбирает следующий, как на обычном пульте
+const SOURCES = {
+  radio: ['Internet Radio'], usb: ['Front USB', 'Rear USB'], server: ['Music Server'], tuner: ['Tuner'], analog: ['Analog In'],
+  optical: ['Optical In 1', 'Optical In 2'], cd: ['CD'], bluetooth: ['Bluetooth'],
+};
+// Общие команды Denon / Marantz; на самом аппарате не проверены. Нет команды — кнопка скажет об этом
+const COMMANDS = {
+  up: 'MNCUP', down: 'MNCDN', left: 'MNCLT', right: 'MNCRT', enter: 'MNENT', back: 'MNRTN', setup: 'MNMEN ON', option: 'MNOPT', info: 'MNINF',
+  sleep: 'SLP030', dimmer: 'DIM SEL',
+};
+const PLAY = { prev: 'media_previous_track', play: 'media_play_pause', stop: 'media_stop', next: 'media_next_track' };
+const k = (key, icon, text, label, cls) => ({ key, icon, text, label, cls });
+const n = (d, sub) => ({ key: d === '+10' ? 'plus10' : 'n' + d, text: d, sub, label: 'Цифра ' + d });
+
+const CSS = `
+:host{display:block}
+ha-card{max-width:300px;margin:0 auto;padding:18px 18px 24px;border:1px solid #0a0a0b;border-radius:26px 26px 40px 40px;box-sizing:border-box;color:#f2f2f2;display:flex;flex-direction:column;gap:9px;user-select:none;-webkit-user-select:none;
+background:linear-gradient(90deg,rgba(0,0,0,.75),rgba(255,255,255,.07) 5%,rgba(255,255,255,0) 14%,rgba(255,255,255,0) 86%,rgba(255,255,255,.05) 95%,rgba(0,0,0,.8)),repeating-linear-gradient(0deg,rgba(255,255,255,.012) 0 1px,rgba(0,0,0,.02) 1px 2px),linear-gradient(#2b2d31,#1d1f22 40%,#17181b);
+box-shadow:inset 0 1px 0 #6a6e74,inset 0 -2px 3px #000,0 6px 14px rgba(0,0,0,.6)}
+button{font:inherit;font-size:11px;font-weight:500;line-height:1.15;margin:0;padding:0 2px;min-width:0;height:46px;color:#eceef0;border:1px solid #08090a;border-radius:9px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;text-align:center;white-space:pre-line;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;overflow:hidden;position:relative;
+background:linear-gradient(#45494e,#2e3135 55%,#26292c);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -2px 2px rgba(0,0,0,.35),0 2px 3px #000}
+button:active{filter:brightness(1.35);transform:scale(.96)}
+button:focus-visible{outline:2px solid #ffb648;outline-offset:2px}
+ha-icon{--mdc-icon-size:18px;color:#c9cdd2;pointer-events:none}
+.row{display:grid;gap:9px}
+.c2{grid-template-columns:repeat(2,minmax(0,1fr))}.c3{grid-template-columns:repeat(3,minmax(0,1fr))}.c4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.g{margin-top:18px}
+.devs{grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px;margin-bottom:6px}
+.devs button{height:36px;font-size:13px;background:none;box-shadow:none;border-color:#3b3e42}
+.devs .sel{background:#8a5a12;border-color:#8a5a12;color:#fff}
+.nm{text-align:center;line-height:1.3}
+.nm b{display:block;font-size:19px;font-weight:500}
+.nm span{display:block;font-size:12px;color:#a9adb2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nm .err{color:#ff9a94;white-space:normal}
+.scr{display:grid;grid-template-columns:auto minmax(0,1fr);gap:11px;align-items:center;padding:10px;border-radius:12px;background:linear-gradient(#050607,#0c0e10);border:1px solid #000;box-shadow:inset 0 2px 8px #000,0 1px 0 #4a4e53;color:#ffc772}
+.scr[hidden]{display:none}
+.cv{width:56px;height:56px;border-radius:7px;background:#23262a center/cover no-repeat;display:flex;align-items:center;justify-content:center}
+.cv ha-icon{--mdc-icon-size:28px;color:#ffc772}
+.scr p{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:#b08c55}
+.scr p+p{font-size:15px;font-weight:500;color:#ffc772}
+.scr p+p+p{font-size:13px;font-weight:400;color:#d9a65a}
+.power{background:linear-gradient(#ee5a4e,#b9291f)}
+.power ha-icon{--mdc-icon-size:24px;color:#fff}
+.power.on::after{content:"";position:absolute;inset:0;background:#fff;opacity:.45;transform:scaleY(0);transform-origin:bottom}
+.power.hold::after{transform:scaleY(1);transition:transform ${HOLD_MS}ms linear}
+.src button,.vv>button{height:52px}
+.src .act{color:#ffc772;box-shadow:inset 0 0 0 1px #ffb648,0 0 9px rgba(255,170,50,.28)}
+.src .act ha-icon{color:#ffc772}
+.tr button{font-size:10px}
+.tr ha-icon{--mdc-icon-size:24px;color:#ffc772}
+.rock{grid-row:1/span 2;grid-column:3;display:flex;flex-direction:column;justify-content:space-between;border:1px solid #08090a;border-radius:9px;background:linear-gradient(#4b4f54,#2e3135 50%,#26292c);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 2px 3px #000;overflow:hidden}
+.rock button{border:0;border-radius:0;background:none;box-shadow:none;height:46px}
+.rock ha-icon{--mdc-icon-size:28px;color:#fff}
+.rock span{font-size:12px;text-align:center;color:#c9cdd2}
+.ar{background:linear-gradient(#575c62,#3b3f44)}
+.ar ha-icon{--mdc-icon-size:26px}
+.ok{font-size:16px;box-shadow:inset 0 0 0 1px #9aa0a6,0 2px 3px #000}
+.dg button{height:42px;font-size:19px;gap:0}
+.dg small{font-size:9px;font-weight:400;color:#a9adb2;letter-spacing:.6px}
+.dg .txt{font-size:13px}
+.sm button{height:36px;font-size:10px}
+.sm ha-icon{--mdc-icon-size:15px}
+.foot{text-align:center;font-size:22px;font-weight:500;letter-spacing:.4px;margin-top:14px}
+@media (prefers-reduced-motion:reduce){button:active{transform:none}}
+`;
+
+class ArcTVMusicCard extends HTMLElement {
+  setConfig(config) {
+    if (!config || !Array.isArray(config.devices) || !config.devices.length) throw new Error('arctv-music-card: нужен список devices');
+    config.devices.forEach((d) => { if (!d.name || !d.media_player) throw new Error('arctv-music-card: у устройства нужны name и media_player'); });
+    this._config = config;
+    let saved = -1;
+    try { saved = config.devices.findIndex((d) => d.media_player === localStorage.getItem('arctv-music-device')); } catch (e) { /* хранилище недоступно */ }
+    this._cur = Math.max(0, saved);
+    this._build();
+  }
+
+  set hass(hass) { this._hass = hass; this._update(); }
+  getCardSize() { return 18; }
+  getGridOptions() { return { columns: 12, min_columns: 6 }; }
+  disconnectedCallback() { this._holdEnd(true); this._volEnd(); }
+
+  get _dev() { return this._config.devices[this._cur]; }
+  _state(id) { return id && this._hass ? this._hass.states[id] : undefined; }
+  _busy(id) { const s = this._state(id); return !!s && ['playing', 'paused', 'buffering'].includes(s.state); }
+  _isOn() { const s = this._state(this._dev.media_player); return !!s && !DEAD.includes(s.state); }
+
+  _btn({ key, icon, text, sub, label, cls }, onClick) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    if (cls) b.className = cls;
+    if (sub) { const s = document.createElement('small'); s.textContent = sub; b.append(s); }
+    if (icon) { const i = document.createElement('ha-icon'); i.setAttribute('icon', icon); b.append(i); }
+    if (text) b.append(text);
+    if (label) b.setAttribute('aria-label', label);
+    if (key) b.dataset.key = key;
+    if (onClick !== null) b.addEventListener('click', onClick || (() => this._key(key)));
+    return b;
+  }
+
+  _row(cls, items) {
+    const d = document.createElement('div');
+    d.className = 'row ' + cls;
+    items.forEach((x) => d.append(x instanceof Node ? x : this._btn(x)));
+    return d;
+  }
+
+  // Удержание «+» / «−» — громкость меняется дальше, пока держат (не дольше 6 с)
+  _vol(key, icon, label) {
+    const b = this._btn(k(key, icon, null, label), null);
+    b.addEventListener('pointerdown', (e) => { if (e.button === 0 || e.pointerType !== 'mouse') this._volStart(key); });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => b.addEventListener(ev, () => this._volEnd()));
+    b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this._key(key); } });
+    b.addEventListener('contextmenu', (e) => e.preventDefault());
+    return b;
+  }
+  _volStart(key) {
+    this._volEnd();
+    this._key(key);
+    if (!this._isOn()) return;
+    let left = 24;
+    this._volW = setTimeout(() => { this._volT = setInterval(() => { if (left-- > 0) this._key(key); else this._volEnd(); }, 250); }, 500);
+  }
+  _volEnd() { clearTimeout(this._volW); clearInterval(this._volT); }
+
+  _build() {
+    const root = this.shadowRoot || this.attachShadow({ mode: 'open' });
+    root.textContent = '';
+    const st = document.createElement('style'); st.textContent = CSS;
+    const card = document.createElement('ha-card');
+    this._devs = null;
+    if (this._config.devices.length > 1) {
+      this._devs = this._row('devs', this._config.devices.map((d, i) => this._btn({ text: d.label || d.name }, () => this._select(i))));
+      card.append(this._devs);
+    }
+    const nm = document.createElement('div'); nm.className = 'nm';
+    this._name = document.createElement('b'); this._info = document.createElement('span'); this._info.setAttribute('aria-live', 'polite');
+    nm.append(this._name, this._info);
+    card.append(nm);
+
+    const scr = this._scr = document.createElement('div'); scr.className = 'scr'; scr.hidden = true;
+    this._cover = document.createElement('div'); this._cover.className = 'cv';
+    const tx = document.createElement('div');
+    this._lines = [0, 1, 2].map(() => { const p = document.createElement('p'); tx.append(p); return p; });
+    scr.append(this._cover, tx);
+    card.append(scr);
+
+    const pw = this._power = this._btn({ icon: 'mdi:power', label: 'Питание', cls: 'power' }, null);
+    pw.addEventListener('pointerdown', (e) => { if (e.button === 0 || e.pointerType !== 'mouse') this._holdStart(); });
+    ['pointerup', 'pointerleave', 'pointercancel', 'blur'].forEach((ev) => pw.addEventListener(ev, () => this._holdEnd()));
+    pw.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) this._holdStart(); });
+    pw.addEventListener('keyup', () => this._holdEnd());
+    pw.addEventListener('contextmenu', (e) => e.preventDefault());
+    card.append(this._row('c4', [k('eject', 'mdi:eject', 'Лоток'), k('sleep', 'mdi:sleep', 'Сон'), k('clock', 'mdi:clock-outline', 'Часы'), pw]));
+
+    card.append(this._row('c3 src g', [k('radio', 'mdi:web', 'Интернет-\nрадио'), k('usb', 'mdi:usb', 'USB'), k('server', 'mdi:server-network', 'Музыкальные\nсерверы'),
+      k('tuner', 'mdi:radio-tower', 'Тюнер'), k('analog', 'mdi:audio-input-rca', 'Аналоговый\nвход'), k('optical', 'mdi:toslink', 'Оптический\nвход')]));
+    card.append(this._row('c2 src', [k('cd', 'mdi:disc', 'CD'), k('bluetooth', 'mdi:bluetooth', 'Bluetooth')]));
+    card.append(this._row('c3 tr g', [k('prev', 'mdi:skip-previous', 'Канал −', 'Предыдущая запись или канал'), k('play', 'mdi:play-pause', null, 'Воспроизведение или пауза'), k('next', 'mdi:skip-next', 'Канал +', 'Следующая запись или канал'),
+      k('speaker', null, 'Колонки\nA / B'), k('stop', 'mdi:stop', null, 'Стоп'), k('volab', null, 'Громкость\nA / B')]));
+    const rock = document.createElement('div'), cap = document.createElement('span');
+    rock.className = 'rock'; cap.textContent = 'Громк.';
+    rock.append(this._vol('volup', 'mdi:plus', 'Громче'), cap, this._vol('voldown', 'mdi:minus', 'Тише'));
+    card.append(this._row('c3 vv g', [k('favadd', 'mdi:star-plus-outline', 'Добавить в\nизбранное'), k('tone', null, 'Бас /\nтембр'), rock, k('fav', 'mdi:star', 'Избранное'), k('mute', 'mdi:volume-mute', 'Без звука')]));
+    card.append(this._row('c3 g', [
+      k('queue', 'mdi:playlist-music', 'Очередь'), k('up', 'mdi:menu-up', 'Частота +', 'Вверх, частота выше', 'ar'), k('option', null, 'Опции /\nпрограмма'),
+      k('left', 'mdi:menu-left', null, 'Влево', 'ar'), k('enter', null, 'ENTER', null, 'ok'), k('right', 'mdi:menu-right', null, 'Вправо', 'ar'),
+      k('back', 'mdi:undo-variant', 'Назад'), k('down', 'mdi:menu-down', 'Частота −', 'Вниз, частота ниже', 'ar'), k('setup', 'mdi:cog', 'Настройки')]));
+    card.append(this._row('c3 dg g', [n('1', '. @ /'), n('2', 'ABC'), n('3', 'DEF'), n('4', 'GHI'), n('5', 'JKL'), n('6', 'MNO'), n('7', 'PQRS'), n('8', 'TUV'), n('9', 'WXYZ'),
+      n('+10', 'a / A'), n('0', 'пробел'), k('clear', null, 'Стереть', null, 'txt')]));
+    card.append(this._row('c4 sm g', [k('shuffle', 'mdi:shuffle-variant', 'Случайно'), k('repeat', 'mdi:repeat', 'Повтор'), k('dimmer', 'mdi:brightness-6', 'Яркость'), k('info', 'mdi:information-outline', 'Инфо')]));
+    this._foot = document.createElement('div'); this._foot.className = 'foot';
+    card.append(this._foot);
+    root.append(st, card);
+    this._update();
+  }
+
+  _select(i) {
+    this._holdEnd(true); this._volEnd();
+    this._cur = i; this._msg = null;
+    try { localStorage.setItem('arctv-music-device', this._dev.media_player); } catch (e) { /* хранилище недоступно */ }
+    this._update();
+  }
+
+  // Что показывать и чем управлять: музыка из HA (player), если она идёт, иначе сам аппарат
+  _active() { return this._busy(this._dev.player) ? this._dev.player : this._dev.media_player; }
+
+  _update() {
+    if (!this._config || !this._name) return;
+    const d = this._dev, on = this._isOn(), s = this._state(d.media_player), a = (s && s.attributes) || {};
+    if (this._devs) [...this._devs.children].forEach((b, i) => { b.className = i === this._cur ? 'sel' : ''; b.setAttribute('aria-pressed', String(i === this._cur)); });
+    this._name.textContent = d.name;
+    this._foot.textContent = d.label || ''; this._foot.style.display = d.label ? '' : 'none';
+    const src = on ? a.source || '' : '';
+    const vol = on && a.volume_level != null ? 'громкость ' + Math.round(a.volume_level * 100) + (a.is_volume_muted ? ', без звука' : '') : '';
+    this._info.className = this._msg ? 'err' : '';
+    this._info.textContent = this._msg || (!s || s.state === 'unavailable' ? 'нет связи' : on ? [src, vol].filter(Boolean).join(' · ') || 'включён' : 'выключен');
+
+    const act = this._active(), p = this._state(act), pa = (p && p.attributes) || {}, show = this._busy(act) && !!pa.media_title;
+    this._scr.hidden = !show;
+    if (show) {
+      const who = act === d.player ? (pa.media_album_name || '').trim() || 'Музыка из HA' : src;
+      [who + (p.state === 'paused' ? ' · пауза' : ''), pa.media_title, pa.media_artist || ''].forEach((t, i) => { this._lines[i].textContent = t; });
+      const pic = pa.entity_picture_local || pa.entity_picture || '';
+      if (pic !== this._pic) {
+        this._pic = pic;
+        this._cover.textContent = '';
+        this._cover.style.backgroundImage = pic ? 'url("' + String(this._hass.hassUrl ? this._hass.hassUrl(pic) : pic).replace(/["\\\n]/g, encodeURIComponent) + '")' : '';
+        if (!pic) { const i = document.createElement('ha-icon'); i.setAttribute('icon', 'mdi:music-note'); this._cover.append(i); }
+      }
+    }
+    Object.keys(SOURCES).forEach((x) => this.shadowRoot.querySelector('[data-key=' + x + ']').classList.toggle('act', !!src && this._sources(x).includes(src)));
+    this._power.classList.toggle('on', on);
+    this._power.setAttribute('aria-label', on ? 'Выключить: удерживать секунду' : 'Включить');
+  }
+
+  _sources(key) { const x = (this._dev.sources || {})[key]; return x ? [].concat(x) : SOURCES[key]; }
+
+  _key(key) {
+    const d = this._dev, id = d.media_player, s = this._state(id), a = (s && s.attributes) || {}, own = this._busy(d.player);
+    const cmd = d.commands && key in d.commands ? d.commands[key] : undefined;   // настройка важнее встроенного
+    if (!this._isOn() && !(own && PLAY[key])) { this._say((d.label || d.name) + ' выключен'); return; }
+    if (cmd) { this._send(cmd); return; }
+    if (SOURCES[key]) {
+      const list = this._sources(key), i = list.indexOf(a.source);
+      this._call('media_player', 'select_source', { entity_id: id, source: list[(i + 1) % list.length] });
+    } else if (PLAY[key]) this._call('media_player', PLAY[key], { entity_id: this._active() });
+    else if (key === 'volup' || key === 'voldown') this._call('media_player', key === 'volup' ? 'volume_up' : 'volume_down', { entity_id: id });
+    else if (key === 'mute') this._call('media_player', 'volume_mute', { entity_id: id, is_volume_muted: !a.is_volume_muted });
+    else if (own && key === 'shuffle') this._call('media_player', 'shuffle_set', { entity_id: d.player, shuffle: !this._state(d.player).attributes.shuffle });
+    else if (own && key === 'repeat') {
+      const r = ['off', 'all', 'one'];
+      this._call('media_player', 'repeat_set', { entity_id: d.player, repeat: r[(r.indexOf(this._state(d.player).attributes.repeat) + 1) % 3] });
+    } else if (COMMANDS[key] && cmd === undefined) this._send(COMMANDS[key]);
+    else this._say('Команда для этой кнопки ещё не подобрана');
+  }
+
+  _send(cmd) {
+    const x = String(cmd);
+    this._call('denonavr', 'get_command', { entity_id: this._dev.media_player, command: x[0] === '/' ? x : DIRECT + encodeURIComponent(x) });
+  }
+
+  _holdStart() {
+    if (!this._hass || this._holdT) return;
+    const id = this._dev.media_player;
+    if (!this._isOn()) { this._say('включаю…', 6000); this._call('media_player', 'turn_on', { entity_id: id }); return; }
+    this._power.classList.add('hold');
+    this._holdT = setTimeout(() => { this._holdEnd(true); this._haptic('success'); this._call('media_player', 'turn_off', { entity_id: id }); }, HOLD_MS);
+  }
+
+  _holdEnd(done) {
+    if (!this._holdT) return;
+    clearTimeout(this._holdT);
+    this._holdT = null;
+    this._power.classList.remove('hold');
+    if (done !== true) this._say('Чтобы выключить, держите секунду', 2500);
+  }
+
+  async _call(domain, service, data) {
+    if (!this._hass) return;
+    this._haptic('light');
+    try { await this._hass.callService(domain, service, data); } catch (e) { this._say('Не получилось: ' + ((e && e.message) || 'ошибка')); }
+  }
+
+  _haptic(type) { this.dispatchEvent(new CustomEvent('haptic', { detail: type, bubbles: true, composed: true })); }
+
+  _say(text, ms = 4000) {
+    this._msg = text;
+    clearTimeout(this._msgT);
+    this._msgT = setTimeout(() => { this._msg = null; this._update(); }, ms);
+    this._update();
+  }
+}
+
+if (!customElements.get('arctv-music-card')) {
+  customElements.define('arctv-music-card', ArcTVMusicCard);
+  window.customCards = window.customCards || [];
+  window.customCards.push({ type: 'arctv-music-card', name: 'Пульт музыки', description: 'Пульт для музыкальных устройств, ' + VERSION });
+}

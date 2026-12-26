@@ -109,3 +109,30 @@
  "label": "Samsung"
 }
 ```
+
+## Пульт для музыки — `arctv-music-card.js`
+
+Карточка `custom:arctv-music-card` 1.0.0: питание (выключить — держать секунду), источники, громкость, ⏮ ⏯ ⏹ ⏭, стрелки, цифры. Экранчик
+появляется, когда известно, что играет. Файл — `/config/www/arctv-music-card.js`, ресурс `/local/arctv-music-card.js?v=1.0.0`.
+
+```json
+{
+ "type": "custom:arctv-music-card",
+ "devices": [
+  {
+   "name": "Гостиная",
+   "label": "Marantz",
+   "media_player": "media_player.marantz_m_cr611",
+   "player": "media_player.marantz_m_cr611_3",
+   "commands": {}
+  }
+ ]
+}
+```
+
+- `media_player` — плеер интеграции Denon AVR; `player` — тот же аппарат в Music Assistant (название, обложка, ⏮ ⏭ для музыки из HA).
+- `commands` — своя команда для кнопки: `"sleep": "SLP030"`; пустая строка — кнопка отключена. Начинается с `/` — полный адрес запроса.
+  Имена кнопок: eject, sleep, clock, speaker, volab, favadd, fav, tone, queue, option, up, down, left, right, enter, back, setup, n0–n9, plus10,
+  clear, shuffle, repeat, dimmer, info, а также источники (radio, usb, server, tuner, analog, optical, cd, bluetooth) и prev, play, stop, next.
+- `sources` — другие имена источников: `"optical": ["Optical In 1"]`. Несколько имён — каждое нажатие выбирает следующее.
+- Второе устройство в `devices` — сверху появится переключатель.
