@@ -284,6 +284,26 @@ async def start_arctv(hass: HomeAssistant, tv_id: str, mp: str | None) -> None:
         await _svc(hass, "media_player", "turn_on", mp)
 
 
+async def _bg(hass: HomeAssistant, *steps: Any) -> None:
+    """Включение и всё, что после него, — одной фоновой задачей (1.8.1). Включение длится до 13 с; телефон мог закрыть
+    окно ассистента раньше, HA тогда обрывает фразу — и приложение не открывалось (28.12). Ждём 1 с: сразу не вышло —
+    ошибка уйдёт в ответ, позже — в журнал."""
+    async def run() -> None:
+        for step in steps:
+            await step()
+
+    task = hass.async_create_background_task(run(), "arctv_power_on")
+    done, _ = await asyncio.wait({task}, timeout=1)
+    if done:
+        task.result()
+        return
+
+    def _late(t: Any) -> None:
+        if not t.cancelled() and t.exception():
+            _LOGGER.warning("ArcTV: включение голосом: %s", t.exception())
+    task.add_done_callback(_late)
+
+
 async def launch_app(hass: HomeAssistant, c: Any, tv: dict, want: str) -> str:
     """Открыть приложение телевизора (источник Samsung); выключен — включить и открыть. Возвращает текст ответа."""
     tv_id, name = tv["id"], _say(tv)
@@ -299,11 +319,8 @@ async def launch_app(hass: HomeAssistant, c: Any, tv: dict, want: str) -> str:
         cancel_search(hass, tv_id=tv_id)
     aid = find_id(app_ids(hass, pw), app or want)   # 1.2.21: по ID — быстро, как Наталкин кинозал
     if st.state in ("off", "unavailable", "unknown"):
-        await _svc(hass, "media_player", "turn_on", pw)
-        if aid:
-            hass.async_create_background_task(launch_fast(hass, pw, aid, app or want), "arctv_app")
-        else:
-            hass.async_create_background_task(_source_when_on(hass, pw, app or want), "arctv_app")
+        await _bg(hass, lambda: _svc(hass, "media_player", "turn_on", pw),
+                  lambda: launch_fast(hass, pw, aid, app or want) if aid else _source_when_on(hass, pw, app or want))
         return f"{name}: включаю телевизор, потом {app or want}"
     from .saver import wake
     await wake(hass, c, tv_id)
@@ -343,7 +360,7 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
         pw = (getattr(c, "power", None) or {}).get(tv_id)
         if not pw:
             return f"{name}: не настроено питание (ArcTV → Настроить)"
-        await _svc(hass, "media_player", "turn_on" if on else "turn_off", pw)
+        await _bg(hass, lambda: _svc(hass, "media_player", "turn_on" if on else "turn_off", pw))
         return f"{name}: включаю телевизор" if on else f"{name}: выключаю телевизор"
     if tv and tv.get("only_lampa"):   # телевизор без ArcTV
         if kind == "notify":   # 1.5.0: строка поверх Lampa
@@ -376,8 +393,7 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
             return f"{name}: Наталкин кинозал, меню"
         if "orsay" in str(tv.get("ver") or "").lower():
             return f"{name}: на этом телевизоре Наталкин кинозал запускается только пультом"
-        await start_arctv(hass, tv_id, mp)
-        hass.async_create_background_task(_menu_when_online(hass, c, tv_id), "arctv_voice_menu")
+        await _bg(hass, lambda: start_arctv(hass, tv_id, mp), lambda: _menu_when_online(hass, c, tv_id))
         return f"{name}: запускаю Наталкин кинозал"
     if kind == "broadcast" or (kind == "live" and tv_mode(tv) not in ("live", "archive", "paused")):
         # 1.2.26 (решено пользователем 25.12): «эфирное телевидение» — всегда эфирное ТВ; «прямой эфир» — эфир канала,
@@ -424,8 +440,7 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
         # включается и приложение на нём не запустить — только сказать.
         if kind == "channel" and mp and "orsay" not in str(tv.get("ver") or "").lower():
             what = slots.get("name") or (slots.get("ck", "").split("|", 1)[-1] if slots.get("ck") else (f"канал {_number(slots.get('number'))}" if slots.get("number") is not None else ""))
-            await start_arctv(hass, tv_id, mp)
-            hass.async_create_background_task(_channel_when_online(hass, c, tv_id, dict(slots)), "arctv_voice_channel")
+            await _bg(hass, lambda: start_arctv(hass, tv_id, mp), lambda: _channel_when_online(hass, c, tv_id, dict(slots)))
             return f"{name}: включаю телевизор" + (f", потом {what}" if what else "")
         return f"{name}: ArcTV не запущено"
     if kind == "channel":
