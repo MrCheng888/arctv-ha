@@ -84,6 +84,70 @@ def _ask(hass: HomeAssistant) -> str:
     return f"В какой комнате: {lst}?"
 
 _pending: dict[str, Any] = {}
+_pending_off: list[Any] = []   # что снять, когда вопрос больше не ждёт ответа
+
+
+def _forget() -> None:
+    """Вопрос закрыт: ответы «в гостиной», «да», «нет» снова не наши."""
+    _pending.clear()
+    while _pending_off:
+        _pending_off.pop()()
+
+
+async def _await_answer(hass: HomeAssistant, **p: Any) -> None:
+    """Запомнить вопрос и слушать ответ на него PENDING_S секунд (1.8.2). Постоянных фраз «<комната>», «да», «нет» нет:
+    они перехватывали ответы на чужие вопросы — других команд и облака (29.12)."""
+    from homeassistant.helpers import trigger as trg
+    from homeassistant.helpers.script import ScriptRunResult
+    _forget()
+    _pending.update({**p, "at": time.monotonic()})
+    if p.get("confirm"):
+        answers = {"yes": "(да|да останови|да остановить|останови|остановить)", "no": "(нет|нет не надо|не надо|не останавливай)"}
+    else:
+        words = sorted({w for ws in _rooms(hass).values() for w in ws} | {n.lower() for n in _rooms(hass)})
+        answers = {"room": f"[там|это|ну] [в|во|на] ({'|'.join(words)}) [пожалуйста]"} if words else {}
+        if p.get("kind") == "notify":
+            answers["all"] = "(на всех|на всех телевизорах|на всех тв|на всех экранах|на все телевизоры|везде|всем)"
+
+    def _listener(what: str) -> Any:
+        async def _heard(variables: dict, _context: Any = None) -> Any:
+            t = variables.get("trigger") or {}
+            text = await _answered(hass, what, str(t.get("sentence") or ""))
+            return ScriptRunResult(conversation_response=text, service_response=None, variables={})
+        return _heard
+
+    for what, sentence in answers.items():
+        try:
+            conf = await trg.async_validate_trigger_config(hass, [{"platform": "conversation", "command": [sentence]}])
+            off = await trg.async_initialize_triggers(hass, conf, _listener(what), DOMAIN, "arctv_answer", _LOGGER.log)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("ArcTV: ответ на вопрос слушать не получится: %s", err)
+            continue
+        if off:
+            _pending_off.append(off)
+    timer = hass.loop.call_later(PENDING_S, _forget)
+    _pending_off.append(timer.cancel)
+
+
+async def _answered(hass: HomeAssistant, what: str, sentence: str) -> str:
+    """Ответ на вопрос ArcTV — что сказать."""
+    p = dict(_pending)
+    _forget()
+    if not p:
+        return "Повторите команду целиком"
+    if what == "no":
+        return "Хорошо, фильм не трогаю"
+    slots = dict(p.get("slots") or {})
+    room = p.get("room")
+    if what == "all":
+        slots["all"] = "all"
+    elif what == "room":
+        low = " " + re.sub(r"[^0-9a-zа-яёіїє]+", " ", sentence.lower()).strip() + " "
+        words = sorted({w for ws in _rooms(hass).values() for w in ws} | {n.lower() for n in _rooms(hass)}, key=len, reverse=True)
+        room = next((w for w in words if f" {w} " in low), None)
+    if what == "yes" or p["kind"] == "lampa_search":
+        slots["named"] = True   # комнату уже назвали: «Кухня» в запросе — название
+    return await _run(hass, p["kind"], room, slots)
 
 
 def _coordinators(hass: HomeAssistant) -> list:
@@ -385,6 +449,8 @@ async def _do(hass: HomeAssistant, kind: str, c: Any, tv: dict, slots: dict) -> 
         # без ArcTV) и запустить, когда Samsung получит список приложений
         want = "lampa" if kind == "lampa" else str(slots.get("app") or "")
         return await launch_app(hass, c, tv, want)
+    if kind == "appclose":
+        return await _close_app(hass, c, tv, str(slots.get("app") or ""))
     if kind == "start":
         # «Включи Наталкин кинозал» — запустить ArcTV (выключен — включить и запустить, как кнопка «Включить»)
         # и выйти в меню; уже запущено — в меню
@@ -611,8 +677,7 @@ async def _lampa_search(hass: HomeAssistant, tv: dict, slots: dict) -> str:
     req = hub.search(*x, q, str(slots.get("force") or "").lower() in ("yes", "true", "1", "да"))
     await hub._wait(req, 5)
     if req.status == "busy":
-        _pending.clear()
-        _pending.update({"kind": "lampa_search", "slots": {"query": q, "force": "yes"}, "room": name, "confirm": True, "at": time.monotonic()})
+        await _await_answer(hass, kind="lampa_search", slots={"query": q, "force": "yes"}, room=name, confirm=True)
         return f"{name}: идёт фильм. Остановить и искать «{q}»?"
     if req.status in ("turning_on", "opening"):
         return f"{name}: {'включаю телевизор' if req.status == 'turning_on' else 'открываю Lampa'}, ищу «{q}»"
@@ -789,6 +854,9 @@ class ArcTVHandler(intent.IntentHandler):
     async def async_handle(self, intent_obj: intent.Intent) -> intent.IntentResponse:
         hass = intent_obj.hass
         slots = {k: v.get("value") for k, v in (intent_obj.slots or {}).items()}
+        hund = slots.pop("hund", None)   # «сто пятый канал»: сотни отдельно
+        if hund:
+            slots["number"] = (_number(hund) or 0) + (_number(slots.get("number")) or 0)
         named = slots.pop("room", None)
         if named and self.kind == "lampa_search":
             slots["named"] = True
@@ -798,7 +866,7 @@ class ArcTVHandler(intent.IntentHandler):
         if self.kind == "pause" and p.get("confirm") and time.monotonic() - p.get("at", 0) <= PENDING_S:
             same = not named or (_tv_by_room(hass, named) or (None, {}))[1].get("name") == p["room"]
             if same:
-                _pending.clear()
+                _forget()
                 return await run(hass, intent_obj, p["kind"], p["room"], {**p["slots"], "named": True})
         return await run(hass, intent_obj, self.kind, room, slots)
 
@@ -859,82 +927,79 @@ def _split_query(hass: HomeAssistant, slots: dict, room: str | None) -> tuple[di
 
 async def run(hass: HomeAssistant, intent_obj: intent.Intent, kind: str, room: str | None, slots: dict) -> intent.IntentResponse:
     resp = intent_obj.create_response()
+    resp.async_set_speech(await _run(hass, kind, room, slots))
+    return resp
+
+
+async def _run(hass: HomeAssistant, kind: str, room: str | None, slots: dict) -> str:
+    """Выполнить команду (или спросить комнату) — что сказать в ответ."""
+    _forget()
     if kind == "lampa_search":
         slots, room = _split_query(hass, dict(slots), room)
     if kind == "notify":
         slots, room = _split_msg(hass, dict(slots), room)
         if slots.get("all") or str(room or "").lower() in ("все", "всех", "all"):
             c = (_coordinators(hass) or [None])[0]
-            _pending.clear()
             if not c:
-                resp.async_set_speech("Нет связи с сервером ArcTV")
-                return resp
+                return "Нет связи с сервером ArcTV"
             try:
-                text = await _do(hass, "notify", c, None, slots)
+                return await _do(hass, "notify", c, None, slots)
             except Exception as err:  # noqa: BLE001
-                text = f"Не получилось ({err})"
-            resp.async_set_speech(text)
-            return resp
+                return f"Не получилось ({err})"
     found = _tv_by_room(hass, room) if room else None
+    if not found and not room:
+        tvs = _tvs(hass)
+        if kind == "appclose":   # закрыть приложение: включён один телевизор, где это можно, — спрашивать не о чем
+            tvs = [x for x in tvs if _app_tv_on(hass, *x)] or tvs
+        if len(tvs) == 1:
+            found = tvs[0]
     if not found:
-        if len(_tvs(hass)) == 1 and not room:
-            found = _tvs(hass)[0]
-        else:
-            _pending.clear()
-            _pending.update({"kind": kind, "slots": slots, "at": time.monotonic()})
-            q = _ask(hass)
-            if kind == "notify":
-                q = q[:-1] + ", или на всех?"
-            resp.async_set_speech(q if not room else f"Не нашёл телевизор «{room}». {q}")
-            return resp
-    _pending.clear()
+        await _await_answer(hass, kind=kind, slots=slots)
+        q = _ask(hass)
+        if kind == "notify":
+            q = q[:-1] + ", или на всех?"
+        return q if not room else f"Не нашёл телевизор «{room}». {q}"
     c, tv = found
     try:
-        text = await _do(hass, kind, c, tv, slots)
+        return await _do(hass, kind, c, tv, slots)
     except Exception as err:  # noqa: BLE001
-        text = f"{_say(tv)}: не получилось ({err})"
-    resp.async_set_speech(text)
-    return resp
+        return f"{_say(tv)}: не получилось ({err})"
 
 
-class ArcTVRoomHandler(intent.IntentHandler):
-    """Ответ на «В какой комнате?» — выполнить отложенную команду."""
-
-    intent_type = "ArcTVRoom"
-    description = "Ответ комнатой на вопрос ArcTV «В какой комнате?»"
-    slot_schema = {vol.Required("room"): cv.string}
-
-    async def async_handle(self, intent_obj: intent.Intent) -> intent.IntentResponse:
-        hass = intent_obj.hass
-        room = (intent_obj.slots.get("room") or {}).get("value")
-        p = dict(_pending)
-        if not p or p.get("confirm") or time.monotonic() - p.get("at", 0) > PENDING_S:
-            _pending.clear()
-            resp = intent_obj.create_response()
-            resp.async_set_speech("Не понял, что сделать в этой комнате")
-            return resp
-        slots = dict(p.get("slots") or {})
-        if p["kind"] == "lampa_search":
-            slots["named"] = True   # комнату только что назвали: «Кухня» в запросе — название
-        return await run(hass, intent_obj, p["kind"], room, slots)
+def _app_tv_on(hass: HomeAssistant, c: Any, tv: dict) -> bool:
+    """Tizen и включён: приложение на нём можно закрыть по сети."""
+    from .tvapps import OFF
+    pw = (getattr(c, "power", None) or {}).get(tv["id"])
+    st = hass.states.get(pw) if pw else None
+    return bool(st) and st.state not in OFF and "orsay" not in str(tv.get("ver") or "").lower()
 
 
-class ArcTVConfirmHandler(intent.IntentHandler):
-    """«Да» / «нет» на вопрос «Идёт фильм. Остановить?»."""
-
-    intent_type = "ArcTVConfirm"
-    description = "Ответ «да» или «нет» на вопрос ArcTV"
-    slot_schema = {vol.Required("answer"): cv.string}
-
-    async def async_handle(self, intent_obj: intent.Intent) -> intent.IntentResponse:
-        p = dict(_pending)
-        ok = p.get("confirm") and time.monotonic() - p.get("at", 0) <= PENDING_S
-        _pending.clear()
-        if ok and (intent_obj.slots.get("answer") or {}).get("value") == "yes":
-            return await run(intent_obj.hass, intent_obj, p["kind"], p["room"], {**p["slots"], "named": True})
-        resp = intent_obj.create_response()
-        resp.async_set_speech("Хорошо, фильм не трогаю" if ok else "Не понял, к чему это относится")
-        return resp
+async def _close_app(hass: HomeAssistant, c: Any, tv: dict, want: str) -> str:
+    """«Закрой ютуб» (1.8.2): закрыть, если это приложение на экране; дальше как «Прямой эфир» — остаётся эфирное ТВ."""
+    from .const import TIZEN_APP_ID
+    from .tvapps import OFF, app_ids, find_id, host_of, open_live, visible
+    name = _say(tv)
+    if "orsay" in str(tv.get("ver") or "").lower():
+        return f"{name}: на этом телевизоре приложение закрывается только пультом"
+    pw = (getattr(c, "power", None) or {}).get(tv["id"])
+    st = hass.states.get(pw) if pw else None
+    if not st or st.state in OFF:
+        return f"{name}: телевизор выключен"
+    if not want:
+        await open_live(hass, pw)
+        return f"{name}: закрываю приложение"
+    app = "Наталкин кинозал" if re.search("кинозал|arctv", want, re.I) else _match_app(_apps_of(hass, pw), want) or want
+    aid = TIZEN_APP_ID if app == "Наталкин кинозал" else find_id(app_ids(hass, pw), app)
+    host = host_of(hass, pw)
+    if not aid or not host:
+        return f"{name}: нет приложения «{want}»"
+    vis = await visible(hass, host, aid)
+    if vis is None:
+        return f"{name}: телевизор не ответил"
+    if not vis:
+        return f"{name}: {app} сейчас не открыт"
+    await open_live(hass, pw)
+    return f"{name}: закрываю {app}"
 
 
 HANDLERS = [
@@ -946,9 +1011,10 @@ HANDLERS = [
      {"query": cv.string, "force": cv.string}),
     ("ArcTVApp", "app", "Запустить приложение на телевизоре (YouTube, Netflix, MEGOGO, Spotify, Plex, SWEET.TV, Киевстар ТВ…): app — название; телевизор выключен — включить. Spotify и Lampa — только если просят на телевизоре (иначе это музыка / свет)",
      {"app": cv.string}),
+    ("ArcTVAppClose", "appclose", "Закрыть приложение на телевизоре (YouTube, Netflix, Lampa, «Наталкин кинозал»…), останется эфирное ТВ: app — название, без app — то, что открыто", {"app": cv.string}),
     ("ArcTVStart", "start", "Запустить «Наталкин кинозал» (приложение ArcTV) на телевизоре и выйти в его меню; телевизор выключен — включить", None),
     ("ArcTVChannel", "channel", "Включить телеканал на телевизоре ArcTV (Спальня, Кухня, Гостиная) по названию (name, например «Еда», «HGTV») или номеру (number). Для телевизора и телеканалов — эта команда, а не музыка и не радио",
-     {"name": cv.string, "ck": cv.string, "number": vol.Any(cv.string, int)}),
+     {"name": cv.string, "ck": cv.string, "number": vol.Any(cv.string, int), "hund": vol.Any(cv.string, int)}),
     ("ArcTVChannelNext", "chnext", "Следующий канал на телевизоре ArcTV", None),
     ("ArcTVChannelPrev", "chprev", "Предыдущий канал на телевизоре ArcTV", None),
     ("ArcTVProgNext", "prognext", "Следующая передача (архив) или следующая серия на телевизоре (ArcTV или Lampa — что на экране)", None),
@@ -981,8 +1047,6 @@ def async_setup_intents(hass: HomeAssistant) -> None:
         h = ArcTVHandler(it, kind, desc, extra)
         h._hass = hass
         intent.async_register(hass, h)
-    intent.async_register(hass, ArcTVRoomHandler())
-    intent.async_register(hass, ArcTVConfirmHandler())
 
 
 # ----- файл фраз -----
@@ -1009,6 +1073,22 @@ def _variants(name: str) -> list[str]:
     # только число («24», «пять») — это номер канала, а не название: такие варианты не берём
     return sorted(v for v in out if v and len(v) > 1 and not re.fullmatch(r"[\d\s]+", v)
                   and not all(w in numw for w in v.lower().split()) or "плюс" in v.lower())
+
+
+_O1 = ["", "первый", "второй", "третий", "четвёртый", "пятый", "шестой", "седьмой", "восьмой", "девятый", "десятый",
+       "одиннадцатый", "двенадцатый", "тринадцатый", "четырнадцатый", "пятнадцатый", "шестнадцатый", "семнадцатый",
+       "восемнадцатый", "девятнадцатый"]
+_O10 = ["", "", "двадцатый", "тридцатый", "сороковой", "пятидесятый", "шестидесятый", "семидесятый", "восьмидесятый", "девяностый"]
+_O100 = ["", "сотый", "двухсотый", "трёхсотый", "четырёхсотый", "пятисотый", "шестисотый", "семисотый", "восьмисотый", "девятисотый"]
+
+
+def _ord_values() -> str:
+    """«пятый канал» → 5, «двадцать седьмой» → 27, «сотый» → 100 (1.8.2). Сотни впереди («сто пятый») — отдельный
+    список arctv_hund: одним списком до 999 разбор каждой фразы был медленнее в девять раз."""
+    words = {n: _O1[n] if n < 20 else _O10[n // 10] if n % 10 == 0 else f"{_W10[n // 10]} {_O1[n % 10]}" for n in range(1, 100)}
+    words.update({h * 100: _O100[h] for h in range(1, 10)})
+    return "\n".join(f'        - in: "({w}|{w.replace("ё", "е")})"\n          out: {n}' if "ё" in w else f'        - in: "{w}"\n          out: {n}'
+                     for n, w in words.items())
 
 
 def _yaml_str(s: str) -> str:
@@ -1043,13 +1123,13 @@ def build_sentences(channels: dict[str, str], rooms_map: dict[str, list[str]], a
     apps = [a for a in (apps or []) if _app_key(a) not in NOT_APPS]
     free = [a for a in apps if _app_key(a) not in AMBIGUOUS_APPS]
     return _room_anywhere(SENTENCES).replace("@ROOMS@", rooms).replace("@CHANNELS@", ch_values) \
-        .replace("@APPS@", _app_values(free)).replace("@APPS_TV@", _app_values(apps))
+        .replace("@ORD@", _ord_values()).replace("@HUND@", "\n".join(f'        - in: "{w}"\n          out: {h * 100}' for h, w in enumerate(_W100) if h)).replace("@APPS@", _app_values(free)).replace("@APPS_TV@", _app_values(apps))
 
 
 def _room_anywhere(text: str) -> str:
     """1.2.3: комната — в любом месте фразы («в гостиной выйди в меню», «выйди в гостиной в меню», «выйди в меню
     в гостиной»), и можно добавить «на телевизоре» в конце (24.12: «выйди в меню на телевизоре в гостиной» не узнал).
-    Каждую фразу (кроме ответа комнатой) превращаем в «[<room>] начало [<room>] остальное [<ontv>] [<room>]»."""
+    Каждую фразу превращаем в «[алекса] [<room>] начало [<room>] остальное [<ontv>] [<room>]»."""
     out, intent_name, in_intents = [], "", False
     seen: set[str] = set()
     for line in text.split("\n"):
@@ -1061,7 +1141,7 @@ def _room_anywhere(text: str) -> str:
         if in_intents and m:
             intent_name, seen = m.group(1), set()
         m = re.match(r'^(\s+- )"(.*)"$', line)
-        if in_intents and m and intent_name not in ("ArcTVRoom", "ArcTVConfirm", "ArcTVLampaSearch") and not re.search(r"(?<!\[)<room>(?!\])", m.group(2)):
+        if in_intents and m and intent_name != "ArcTVLampaSearch" and not re.search(r"(?<!\[)<room>(?!\])", m.group(2)):
             core = re.sub(r"\s*\[?<room>\]?\s*", " ", m.group(2)).strip()
             toks, depth, cur = [], 0, ""
             for ch in core:   # слова верхнего уровня (скобки не разрываем)
@@ -1081,11 +1161,13 @@ def _room_anywhere(text: str) -> str:
             while k < len(toks) - 1 and toks[k].startswith("["):   # «[<please>]» и т. п. — комнату после глагола
                 k += 1
             body = " ".join(toks[:k + 1] + (["[<room>]"] + toks[k + 1:] if k + 1 < len(toks) else []))
-            sent = f"[<room>] {body} [<ontv>] [<room>]"
+            sent = f"[алекса] [<room>] {body} [<ontv>] [<room>]"
             if sent in seen:
                 continue
             seen.add(sent)
             line = f'{m.group(1)}"{sent}"'
+        elif in_intents and m:
+            line = f'{m.group(1)}"[алекса] {m.group(2)}"'   # 1.8.2: слово-обращение могло попасть в распознанный текст
         out.append(line)
     return "\n".join(out)
 
@@ -1097,36 +1179,47 @@ intents:
   ArcTVPower:
     data:
       - sentences:
-          - "(включи|включай|вруби) (телевизор|телек|тв) [<room>]"
-          - "<room> (включи|включай) (телевизор|телек|тв)"
-          - "(включи|включай|вруби) <room> (телевизор|телек|тв)"
+          - "[<please>] <vklyuchi> (телевизор|телек|телик|тв) [<room>]"
         slots:
           state: "on"
       - sentences:
-          - "(выключи|выключай|выруби) (телевизор|телек|тв) [<room>]"
-          - "<room> (выключи|выключай) (телевизор|телек|тв)"
-          - "(выключи|выключай|выруби) <room> (телевизор|телек|тв)"
+          - "[<please>] <vyklyuchi> (телевизор|телек|телик|тв) [<room>]"
         slots:
           state: "off"
   ArcTVNotify:
     data:
       - sentences:
-          - "(покажи|выведи|напиши|отправь|передай) [<onall>] [{arctv_color:color}] (сообщение|уведомление|надпись|текст) [<onall>] {arctv_message:message}"
-          - "(покажи|выведи|напиши|отправь|передай) [{arctv_color:color}] (сообщение|уведомление|надпись|текст) <ontv> {arctv_message:message}"
-          - "(напиши|выведи) (на телевизоре|на тв|на экране) {arctv_message:message}"
-          - "(напиши|выведи|покажи) <onall> {arctv_message:message}"
+          - "(покажи|(выведи|вывести)|(напиши|написать)|отправь|передай) [<onall>] [{arctv_color:color}] (сообщение|уведомление|надпись|текст) [<onall>] {arctv_message:message}"
+          - "(покажи|(выведи|вывести)|(напиши|написать)|отправь|передай) [{arctv_color:color}] (сообщение|уведомление|надпись|текст) <ontv> {arctv_message:message}"
+          - "((напиши|написать)|(выведи|вывести)) (на телевизоре|на тв|на экране) {arctv_message:message}"
+          - "((напиши|написать)|(выведи|вывести)|покажи) <onall> {arctv_message:message}"
   ArcTVApp:
     data:
       - sentences:
-          - "[<please>] (включи|включай|запусти|запускай|открой|давай) [приложение] {arctv_app:app}"
-          - "[<please>] (включи|включай|запусти|запускай|открой|давай) [приложение] {arctv_app_tv:app} <ontv>"
-          - "[<please>] (включи|включай|запусти|запускай|открой|давай) приложение {arctv_app_tv:app}"
+          - "[<please>] (<vklyuchi>|(запусти|запустить)|запускай|(открой|открыть)|давай) [приложение] {arctv_app:app}"
+          - "[<please>] (<vklyuchi>|(запусти|запустить)|запускай|(открой|открыть)|давай) [приложение] {arctv_app_tv:app} <ontv>"
+          - "[<please>] (<vklyuchi>|(запусти|запустить)|запускай|(открой|открыть)|давай) приложение {arctv_app_tv:app}"
+  ArcTVAppClose:
+    data:
+      - sentences:
+          - "[<please>] ((закрой|закрыть)|закрывай) [приложение] {arctv_app:app}"
+          - "[<please>] ((закрой|закрыть)|закрывай) [приложение] {arctv_app_tv:app} <ontv>"
+          - "[<please>] ((закрой|закрыть)|закрывай) приложение {arctv_app_tv:app}"
+          - "[<please>] ((закрой|закрыть)|закрывай) приложение"
+      - sentences:
+          - "[<please>] ((закрой|закрыть)|закрывай) [приложение] (лампу|лампа|lampa)"
+        slots:
+          app: "Lampa"
+      - sentences:
+          - "[<please>] ((закрой|закрыть)|закрывай) [приложение] (наталкин кинозал|наташин кинозал|кинозал|арк тв|ark tv|arctv|арктв)"
+        slots:
+          app: "Наталкин кинозал"
   ArcTVLampa:
     data:
       - sentences:
-          - "[<please>] (запусти|запускай|открой|включи|включай|давай) [приложение] (лампу|лампа|lampa) <ontv>"
-          - "[<please>] (запусти|запускай|открой) [приложение] (лампу|лампа|lampa)"
-          - "[<please>] (включи|открой|давай) приложение (лампу|лампа|lampa)"
+          - "[<please>] ((запусти|запустить)|запускай|(открой|открыть)|<vklyuchi>|давай) [приложение] (лампу|лампа|lampa) <ontv>"
+          - "[<please>] ((запусти|запустить)|запускай|(открой|открыть)) [приложение] (лампу|лампа|lampa)"
+          - "[<please>] (<vklyuchi>|(открой|открыть)|давай) приложение (лампу|лампа|lampa)"
   ArcTVLampaSearch:
     data:
       - sentences:
@@ -1138,78 +1231,77 @@ intents:
           - "[<please>] (найди|найти|ищи|поищи|отыщи|поиск) [мне] <what> {arctv_query:query}"
           - "(в|во|на) {room} (найди|найти|ищи|поищи|отыщи) [мне] <what> {arctv_query:query}"
           - "[<please>] (найди|найти|ищи|поищи|отыщи) (в|во|на) {room} <what> {arctv_query:query}"
-  ArcTVConfirm:
-    data:
-      - sentences:
-          - "(да|да останови|да остановить)"
-        slots:
-          answer: "yes"
-      - sentences:
-          - "(нет|нет не надо|не останавливай)"
-        slots:
-          answer: "no"
   ArcTVStart:
     data:
       - sentences:
-          - "[<please>] (включи|включай|запусти|открой|давай) (наталкин кинозал|наташин кинозал|кинозал|арк тв|ark tv|arctv|арктв) [<room>]"
+          - "[<please>] (<vklyuchi>|(запусти|запустить)|(открой|открыть)|давай) (наталкин кинозал|наташин кинозал|кинозал|арк тв|ark tv|arctv|арктв) [<room>]"
           - "(наталкин кинозал|кинозал) [<room>]"
   ArcTVChannel:
     data:
       - sentences:
-          - "[<please>] (включи|включай|поставь|переключи [на]|давай|покажи) [канал] {arctv_channel:ck} [<room>]"
-          - "<room> (включи|поставь|переключи [на]|покажи) [канал] {arctv_channel:ck}"
-          - "[<please>] (включи|включай|поставь|переключи|давай|покажи) <room> [на] [канал] {arctv_channel:ck}"
-          - "[<please>] (включи|поставь|переключи|давай) <room> [на] канал [номер|№] {arctv_number:number}"
-          - "[<please>] (включи|поставь|переключи|давай) <room> [на] {arctv_number:number} канал"
-          - "[<please>] (включи|поставь|переключи [на]|давай) канал (номер|№) {arctv_number:number} [<room>]"
-          - "[<please>] (включи|поставь|переключи [на]|давай) {arctv_number:number} канал [<room>]"
-          - "[<please>] (включи|поставь|переключи на) канал {arctv_number:number} [<room>]"
+          - "[<please>] (<vklyuchi>|(поставь|поставить)|<sw> [на]|давай|покажи) [канал] {arctv_channel:ck} [<room>]"
+          - "<room> (<vklyuchi>|(поставь|поставить)|<sw> [на]|покажи) [канал] {arctv_channel:ck}"
+          - "[<please>] (<vklyuchi>|(поставь|поставить)|<sw>|давай|покажи) <room> [на] [канал] {arctv_channel:ck}"
+          - "[<please>] (<vklyuchi>|(поставь|поставить)|<sw>|давай) <room> [на] канал [номер|№] {arctv_number:number}"
+          - "[<please>] (<vklyuchi>|(поставь|поставить)|<sw>|давай) <room> [на] {arctv_number:number} канал"
+          - "[<please>] (<vklyuchi>|(поставь|поставить)|<sw> [на]|давай) канал (номер|№) {arctv_number:number} [<room>]"
+          - "[<please>] (<vklyuchi>|(поставь|поставить)|<sw> [на]|давай) {arctv_number:number} канал [<room>]"
+          - "[<please>] (<vklyuchi>|(поставь|поставить)|<sw> на) канал {arctv_number:number} [<room>]"
           - "канал {arctv_number:number} [<room>]"
+          - "[<please>] (<vklyuchi>|(поставь|поставить)|<sw> [на]|давай|покажи) <nth> канал [<room>]"
+          - "[<please>] (<vklyuchi>|(поставь|поставить)|<sw>|давай|покажи) <room> [на] <nth> канал"
+          - "<nth> канал [<room>]"
   ArcTVChannelNext:
     data:
       - sentences:
-          - "[<please>] [включи|переключи на|давай] следующий канал [<room>]"
-          - "[<please>] (включи|переключи|давай) <room> [на] следующий канал"
+          - "[<please>] [<vklyuchi>|<sw> на|давай] следующий канал [<room>]"
+          - "[<please>] (<vklyuchi>|<sw>|давай) <room> [на] следующий канал"
           - "канал (вперёд|вперед|дальше|плюс) [<room>]"
   ArcTVChannelPrev:
     data:
       - sentences:
-          - "[<please>] [включи|переключи на|верни|давай] (предыдущий|прошлый) канал [<room>]"
-          - "[<please>] (включи|переключи|верни|давай) <room> [на] (предыдущий|прошлый) канал"
+          - "[<please>] [<vklyuchi>|<sw> на|верни|давай] (предыдущий|прошлый) канал [<room>]"
+          - "[<please>] (<vklyuchi>|<sw>|верни|давай) <room> [на] (предыдущий|прошлый) канал"
           - "канал (назад|минус) [<room>]"
   ArcTVProgNext:
     data:
       - sentences:
-          - "[<please>] [включи|давай] следующ(ая|ую) (передача|передачу|программа|программу|серия|серию) [<room>]"
+          - "[<please>] [<vklyuchi>|давай] следующ(ая|ую) (передача|передачу|программа|программу|серия|серию) [<room>]"
   ArcTVProgPrev:
     data:
       - sentences:
-          - "[<please>] [включи|давай|верни] (предыдущ(ая|ую)|прошл(ая|ую)) (передача|передачу|программа|программу|серия|серию) [<room>]"
+          - "[<please>] [<vklyuchi>|давай|верни] (предыдущ(ая|ую)|прошл(ая|ую)) (передача|передачу|программа|программу|серия|серию) [<room>]"
   ArcTVProgStart:
     data:
       - sentences:
-          - "[<please>] [включи|поставь|давай|перемотай] [в|на] (начало|сначала|с начала) (<filmg>|<film>) [<room>]"
-          - "[<please>] [включи|поставь|давай|перемотай] <film> (сначала|с начала|в начало|на начало) [<room>]"
+          - "[<please>] [<vklyuchi>|(поставь|поставить)|давай|(перемотай|перемотать)] [в|на] (начало|сначала|с начала) (<filmg>|<film>) [<room>]"
+          - "[<please>] [<vklyuchi>|(поставь|поставить)|давай|(перемотай|перемотать)] <film> (сначала|с начала|в начало|на начало) [<room>]"
           - "(сначала|с начала) [<room>]"
   ArcTVSeek:
     data:
       - sentences:
-          - "[<please>] (перемотай|отмотай|верни|давай) [<film>] назад на {arctv_number:minutes} (минуту|минуты|минут) [<room>]"
+          - "[<please>] ((перемотай|перемотать)|отмотай|верни|давай) [<film>] назад на {arctv_number:minutes} (минуту|минуты|минут) [<room>]"
           - "[<please>] назад на {arctv_number:minutes} (минуту|минуты|минут) [<room>]"
-          - "[<please>] (перемотай|отмотай|верни|давай) [<film>] на {arctv_number:minutes} (минуту|минуты|минут) назад [<room>]"
+          - "[<please>] ((перемотай|перемотать)|отмотай|верни|давай) [<film>] на {arctv_number:minutes} (минуту|минуты|минут) назад [<room>]"
+          - "[<please>] ((перемотай|перемотать)|отмотай|верни|давай) [<film>] (на минуту|минуту) назад [<room>]"
+          - "[<please>] ((перемотай|перемотать)|отмотай|верни|давай) [<film>] назад на минуту [<room>]"
+          - "[<please>] (на минуту назад|назад на минуту) [<room>]"
         slots:
           dir: "back"
       - sentences:
-          - "[<please>] (перемотай|промотай|давай) [<film>] (вперёд|вперед) на {arctv_number:minutes} (минуту|минуты|минут) [<room>]"
+          - "[<please>] ((перемотай|перемотать)|промотай|давай) [<film>] (вперёд|вперед) на {arctv_number:minutes} (минуту|минуты|минут) [<room>]"
           - "[<please>] (вперёд|вперед) на {arctv_number:minutes} (минуту|минуты|минут) [<room>]"
-          - "[<please>] (перемотай|промотай|давай) [<film>] на {arctv_number:minutes} (минуту|минуты|минут) (вперёд|вперед) [<room>]"
+          - "[<please>] ((перемотай|перемотать)|промотай|давай) [<film>] на {arctv_number:minutes} (минуту|минуты|минут) (вперёд|вперед) [<room>]"
+          - "[<please>] ((перемотай|перемотать)|промотай|давай) [<film>] (на минуту|минуту) (вперёд|вперед) [<room>]"
+          - "[<please>] ((перемотай|перемотать)|промотай|давай) [<film>] (вперёд|вперед) на минуту [<room>]"
+          - "[<please>] (на минуту (вперёд|вперед)|(вперёд|вперед) на минуту) [<room>]"
         slots:
           dir: "fwd"
   ArcTVSeekTo:
     data:
       - sentences:
-          - "[<please>] (перемотай|промотай|отмотай|включи|поставь) <film> (на|с) {arctv_number:minutes} (минуту|минуте|минуты|й минуте|ю минуту)"
-          - "[<please>] (перемотай|промотай|отмотай|включи|поставь) <film> (на|с) {arctv_number:hours} (час|часа|часов) [{arctv_number:minutes} (минуту|минуты|минут)]"
+          - "[<please>] ((перемотай|перемотать)|промотай|отмотай|<vklyuchi>|(поставь|поставить)) <film> (на|с) {arctv_number:minutes} (минуту|минуте|минуты|й минуте|ю минуту)"
+          - "[<please>] ((перемотай|перемотать)|промотай|отмотай|<vklyuchi>|(поставь|поставить)) <film> (на|с) {arctv_number:hours} (час|часа|часов) [{arctv_number:minutes} (минуту|минуты|минут)]"
   ArcTVLeft:
     data:
       - sentences:
@@ -1220,80 +1312,76 @@ intents:
   ArcTVClose:
     data:
       - sentences:
-          - "[<please>] (закрой|закрывай|выключи|выключай|выруби) <film>"
+          - "[<please>] ((закрой|закрыть)|закрывай|<vyklyuchi>) <film>"
   ArcTVLive:
     data:
       - sentences:
-          - "[<please>] [вернись|верни|включи|переключи] (в эфир|на эфир|прямой эфир|в прямой эфир) [<room>]"
+          - "[<please>] [вернись|верни|<vklyuchi>|<sw>] (в эфир|на эфир|прямой эфир|в прямой эфир) [<room>]"
           - "эфир [<room>]"
   ArcTVBroadcast:
     data:
       - sentences:
-          - "[<please>] (включи|включай|поставь|открой|давай|покажи|переключи [на]|вернись [на]|верни) (эфирное|обычное) (телевидение|телевиденье|тв) [<room>]"
+          - "[<please>] (<vklyuchi>|(поставь|поставить)|(открой|открыть)|давай|покажи|<sw> [на]|вернись [на]|верни) (эфирное|обычное) (телевидение|телевиденье|тв) [<room>]"
           - "эфирное (телевидение|телевиденье|тв) [<room>]"
   ArcTVMenu:
     data:
       - sentences:
-          - "[<please>] (выйди|вернись|открой|перейди|покажи) [в] меню [арк тв|ark tv] [<room>]"
+          - "[<please>] (выйди|вернись|(открой|открыть)|перейди|покажи) [в] меню [арк тв|ark tv] [<room>]"
           - "в меню [<room>]"
   ArcTVPause:
     data:
       - sentences:
-          - "[<please>] (пауза|поставь на паузу|паузу|останови|стоп) <tv> [<room>]"
-          - "[<please>] (поставь|поставь мне) <tv> на паузу [<room>]"
+          - "[<please>] (пауза|(поставь|поставить) на паузу|паузу|(останови|остановить)|стоп) <tv> [<room>]"
+          - "[<please>] ((поставь|поставить)|(поставь|поставить) мне) <tv> на паузу [<room>]"
           - "<tv> (пауза|на паузу|стоп) [<room>]"
-          - "[<please>] (поставь|поставь мне) <room> <tv> на паузу"
+          - "[<please>] ((поставь|поставить)|(поставь|поставить) мне) <room> <tv> на паузу"
   ArcTVPlay:
     data:
       - sentences:
-          - "[<please>] (продолжи|продолжай|сними с паузы|сними паузу|играй) <tv> [<room>]"
+          - "[<please>] ((продолжи|продолжить)|продолжай|сними с паузы|сними паузу|играй) <tv> [<room>]"
           - "[<please>] (сними|убери) <tv> с паузы [<room>]"
-          - "<tv> (продолжи|продолжай|играй|дальше) [<room>]"
-          - "[<please>] (продолжи|сними с паузы) <room> <tv>"
+          - "<tv> ((продолжи|продолжить)|продолжай|играй|дальше) [<room>]"
+          - "[<please>] ((продолжи|продолжить)|сними с паузы) <room> <tv>"
   ArcTVVolume:
     data:
       - sentences:
-          - "[<please>] [поставь|сделай|установи] громкость <ontvv> [на] {arctv_number:level} [<pct>] [<room>]"
-          - "[<please>] [поставь|сделай|установи] громкость [на] {arctv_number:level} [<pct>] <ontvv> [<room>]"
-          - "[<please>] [поставь|сделай|установи] <ontvv> громкость [на] {arctv_number:level} [<pct>] [<room>]"
+          - "[<please>] [(поставь|поставить)|(сделай|сделать)|установи] громкость <ontvv> [на] {arctv_number:level} [<pct>] [<room>]"
+          - "[<please>] [(поставь|поставить)|(сделай|сделать)|установи] громкость [на] {arctv_number:level} [<pct>] <ontvv> [<room>]"
+          - "[<please>] [(поставь|поставить)|(сделай|сделать)|установи] <ontvv> громкость [на] {arctv_number:level} [<pct>] [<room>]"
           - "<tv> громкость [на] {arctv_number:level} [<pct>] [<room>]"
-          - "[<please>] [поставь|сделай|установи] громкость <ontvv> <room> [на] {arctv_number:level} [<pct>]"
-          - "[<please>] [поставь|сделай|установи] громкость <room> <ontvv> [на] {arctv_number:level} [<pct>]"
+          - "[<please>] [(поставь|поставить)|(сделай|сделать)|установи] громкость <ontvv> <room> [на] {arctv_number:level} [<pct>]"
+          - "[<please>] [(поставь|поставить)|(сделай|сделать)|установи] громкость <room> <ontvv> [на] {arctv_number:level} [<pct>]"
       - sentences:
-          - "[<please>] (сделай|сделай-ка) <tv> (громче|погромче) [на {arctv_number:step}] [<room>]"
+          - "[<please>] ((сделай|сделать)|сделай-ка) <tv> (громче|погромче) [на {arctv_number:step}] [<room>]"
           - "<tv> (громче|погромче) [на {arctv_number:step}] [<room>]"
-          - "[<please>] (прибавь|увеличь) (громкость|звук) (телевизора|на телевизоре|телека|тв) [на {arctv_number:step}] [<room>]"
+          - "[<please>] [(сделай|сделать)|сделай-ка] (громче|погромче) <tv> [на {arctv_number:step}] [<room>]"
+          - "[<please>] (прибавь|увеличь) (громкость|звук) (телевизора|на телевизоре|телека|телика|тв) [на {arctv_number:step}] [<room>]"
         slots:
           dir: "up"
       - sentences:
-          - "[<please>] (сделай|сделай-ка) <tv> (тише|потише) [на {arctv_number:step}] [<room>]"
+          - "[<please>] ((сделай|сделать)|сделай-ка) <tv> (тише|потише) [на {arctv_number:step}] [<room>]"
           - "<tv> (тише|потише) [на {arctv_number:step}] [<room>]"
-          - "[<please>] (убавь|уменьши) (громкость|звук) (телевизора|на телевизоре|телека|тв) [на {arctv_number:step}] [<room>]"
+          - "[<please>] [(сделай|сделать)|сделай-ка] (тише|потише) <tv> [на {arctv_number:step}] [<room>]"
+          - "[<please>] (убавь|уменьши) (громкость|звук) (телевизора|на телевизоре|телека|телика|тв) [на {arctv_number:step}] [<room>]"
         slots:
           dir: "down"
       - sentences:
-          - "[<please>] (выключи|убери|отключи) звук (телевизора|на телевизоре|телека|тв) [<room>]"
+          - "[<please>] (<vyklyuchi>|убери|отключи) звук (телевизора|на телевизоре|телека|телика|тв) [<room>]"
           - "<tv> без звука [<room>]"
         slots:
           mute: "on"
       - sentences:
-          - "[<please>] (включи|верни) звук (телевизора|на телевизоре|телека|тв) [<room>]"
+          - "[<please>] (<vklyuchi>|верни) звук (телевизора|на телевизоре|телека|телика|тв) [<room>]"
         slots:
           mute: "off"
   ArcTVWhat:
     data:
       - sentences:
-          - "что (идёт|идет|показывают|сейчас идёт|сейчас идет|сейчас показывают|смотрят) [по телевизору|по телеку|по тв] [<room>]"
+          - "что (идёт|идет|показывают|сейчас идёт|сейчас идет|сейчас показывают|смотрят) [по телевизору|по телеку|по телику|по тв] [<room>]"
           - "<room> что (идёт|идет|показывают|смотрят)"
-          - "что <room> (идёт|идет|показывают|смотрят) [по телевизору|по телеку|по тв]"
+          - "что <room> (идёт|идет|показывают|смотрят) [по телевизору|по телеку|по телику|по тв]"
           - "какой (канал|сейчас канал) [<room>]"
           - "(какой|какая|что за) <film> [сейчас] (идёт|идет|показывают)"
-  ArcTVRoom:
-    data:
-      - sentences:
-          - "<room>"
-          - "(там|это) <room>"
-          - "{arctv_all:room}"
 lists:
   room:
     values:
@@ -1325,20 +1413,30 @@ lists:
     values:
       - in: "(на всех (телевизорах|тв|экранах)|на все телевизоры|везде|всем)"
         out: "all"
+  arctv_ord:
+    values:
+@ORD@
+  arctv_hund:
+    values:
+@HUND@
   arctv_number:
     range:
       from: 0
       to: 999
 expansion_rules:
   room: "[в|во|на] {room}"
-  please: "(пожалуйста|будь добр|ну)"
-  tv: "(телевизор|телевизоре|на телевизоре|телек|телеке|тв|арк тв|ark tv|фильм|сериал|кино|мультфильм|мультик|серию|передачу|передача)"
+  please: "(пожалуйста|будь добр|ну|можешь|ты|ты можешь|можешь ты)"   # «можешь», «пожалуйста» HA и сам выбрасывает: «ты можешь включить» → «ты включить»
+  vklyuchi: "(включи|включай|включить|включите|вруби|врубай|врубить)"
+  vyklyuchi: "(выключи|выключай|выключить|выключите|выруби|вырубай|вырубить|отключи|отключай|отключить|отключите)"
+  nth: "([{arctv_hund:hund}] {arctv_ord:number}|{arctv_number:number}-й|{arctv_number:number}й|{arctv_number:number} й)"
+  sw: "(переключи|переключай|переключить|переключите)"
+  tv: "(телевизор|телевизоре|на телевизоре|телек|телеке|телик|телике|тв|арк тв|ark tv|фильм|сериал|кино|мультфильм|мультик|серию|передачу|передача)"
   film: "(фильм|сериал|кино|мультфильм|мультик|серию|серия|передачу|передача|программу)"
   what: "(фильм|фильма|кино|кинофильм|мультфильм|мультфильма|мультик|сериал|сериала|мультсериал|передачу|передача|передачи)"
   filmg: "(фильма|сериала|кино|мультфильма|мультика|серии|передачи|программы)"
-  ontv: "(на телевизоре|по телевизору|телевизора|на телеке|на тв)"
+  ontv: "(на телевизоре|по телевизору|телевизора|на телеке|на телике|на тв)"
   onall: "{arctv_all:all}"
-  ontvv: "(телевизора|на телевизоре|телека|на телеке|тв|на тв|в телевизоре|у телевизора)"
+  ontvv: "(телевизора|на телевизоре|телека|на телеке|телика|на телике|тв|на тв|в телевизоре|у телевизора)"
   pct: "(процентов|процента|процент|%)"
 """
 

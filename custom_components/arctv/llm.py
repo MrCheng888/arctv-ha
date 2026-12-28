@@ -14,8 +14,6 @@ from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
-SKIP = {"ArcTVRoom", "ArcTVConfirm"}   # ответы на вопросы ArcTV — только для локального помощника
-
 
 @callback
 def async_get_tools(hass: HomeAssistant, llm_context: llm.LLMContext, api_id: str):
@@ -28,7 +26,7 @@ def async_get_tools(hass: HomeAssistant, llm_context: llm.LLMContext, api_id: st
     tools = []
     for handler in intent.async_get(hass):
         it = getattr(handler, "intent_type", "")
-        if not it.startswith("ArcTV") or it in SKIP:
+        if not it.startswith("ArcTV"):
             continue
         try:
             tools.append(llm.IntentTool(f"{DOMAIN}__{it}", handler, integration=DOMAIN))
