@@ -112,6 +112,11 @@ class LampaPlayer(MediaPlayerEntity):
         return "Lampa" if self.hub.connected(self.tv_id) else None
 
     @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Версия плагина, загруженного в Lampa на телевизоре (1.8.4)."""
+        return {"plugin_version": self.hub.slot(self.tv_id).ver or None}
+
+    @property
     def media_content_type(self) -> str | None:
         p = self._p()
         return None if not p else MediaType.TVSHOW if p["e"] else MediaType.MOVIE

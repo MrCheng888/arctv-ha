@@ -43,7 +43,7 @@ from .const import DOMAIN
 from .tvapps import OFF, app_ids, find_id, host_of, visible
 
 _LOGGER = logging.getLogger(__name__)
-VERSION = "1.2.3"          # версия плагина
+VERSION = "1.2.4"          # версия плагина
 KEY = DOMAIN + "_lampa"
 LIFE = 120                 # с, срок запроса
 ON_WAIT = 75               # с, ждём включения
@@ -510,11 +510,19 @@ class LampaHub:
             s.door_at = 0.0
             r = s.req   # Lampa загрузилась заново сразу после того, как открыла поиск, — открыть его ещё раз (1.8.3)
             if r and r.status == "opened" and not r.redone and time.monotonic() - r.sent_at < 40:
-                r.redone, r.sent_at, s.hidden, s.ver, s.seen = True, time.monotonic(), False, ver[:20], time.monotonic()
+                r.redone, r.sent_at, s.hidden, s.seen = True, time.monotonic(), False, time.monotonic()
                 _LOGGER.warning("ArcTV: Lampa перезагрузилась после поиска «%s» — открываю поиск снова", r.query)
                 return {"id": r.id, "q": r.query, "force": True}
         was = self.connected(tv_id)
-        s.hidden, s.ver = False, ver[:20]
+        ver = ver[:20]
+        if ver != s.ver:   # 1.8.4: Lampa могла проснуться из фона со старым плагином — это видно в журнале и у плеера
+            s.ver = ver
+            if s.ver != VERSION:
+                _LOGGER.warning("ArcTV: на телевизоре %s старый плагин Lampa %s, нужен %s — закройте Lampa полностью и откройте снова",
+                                next((x[1].get("name") for x in self._all() if x[1]["id"] == tv_id), None) or tv_id, s.ver or "без версии", VERSION)
+            if was:
+                self._changed(tv_id)
+        s.hidden = False
         if tv_id not in self.known:
             self.known.add(tv_id)
             if self._store:

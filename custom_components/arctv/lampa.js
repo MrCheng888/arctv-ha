@@ -290,9 +290,10 @@
     return 'error';
   }
 
-  // Поиск держим открытым (1.2.3). После включения телевизора Lampa может сама обновить экран — часы телевизора
-  // выставились, главная догрузилась — и закрыть поиск (29.12). Закрылся без нажатий на пульт — открыть снова.
-  // Время считаем шагами по 0,5 с, а не часами: они и прыгают
+  // Поиск держим открытым (1.2.3). Lampa спала в фоне больше 6 часов — при пробуждении она обновляет все экраны и
+  // закрывает поиск (29.12). Закрылся без нажатий на пульт — открыть снова.
+  // Время считаем шагами по 0,5 с, а не часами: они и прыгают.
+  // 1.2.4: при включении телевизора Lampa на миг уходит с экрана — не бросать; ушла дольше 10 с или телевизор уснул — бросить
   var guard = null;
   function searching() {
     var n = '';
@@ -300,9 +301,13 @@
     return document.body.classList.contains('search--open') && n !== 'content' && n !== 'menu' && n !== 'head';
   }
   function hold(id, q) {
-    var g = guard = { n: 0, lost: 0, again: 0 };
+    var g = guard = { n: 0, lost: 0, again: 0, away: 0, at: Date.now() };
     var t = setInterval(function () {
-      if (guard !== g || ++g.n > 90 || document.hidden || Lampa.Player.opened()) { clearInterval(t); if (guard === g) guard = null; return; }
+      var now = Date.now(), slept = now - g.at > 60000 && (document.hidden || g.away);
+      g.at = now;
+      if (guard !== g || ++g.n > 90 || slept || g.away > 20 || Lampa.Player.opened()) { clearInterval(t); if (guard === g) guard = null; return; }
+      if (document.hidden) { g.away++; g.lost = 0; return; }
+      g.away = 0;
       if (searching()) { g.lost = 0; return; }
       if (++g.lost < 2) return;   // секунду нет — не мигание
       g.lost = 0;
