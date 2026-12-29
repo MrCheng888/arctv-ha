@@ -223,6 +223,7 @@
   }
 
   function key(e) {
+    if (e.type === 'keydown') guard = null;   // пульт в руках — дальше решает человек
     var c = e.keyCode, held = eat === c && Date.now() - eatAt < 700;
     if (e.type === 'keyup') { if (eat !== c) return; eat = 0; }
     else {
@@ -232,6 +233,7 @@
     e.preventDefault(); e.stopImmediatePropagation();
   }
   window.addEventListener('keydown', key, true); window.addEventListener('keyup', key, true);
+  window.addEventListener('mousedown', function () { guard = null; }, true);   // пульт-указка
 
   // Кадр грузится в скрытую картинку и показывается готовым — без мигания
   function frame() {
@@ -288,6 +290,31 @@
     return 'error';
   }
 
+  // Поиск держим открытым (1.2.3). После включения телевизора Lampa может сама обновить экран — часы телевизора
+  // выставились, главная догрузилась — и закрыть поиск (29.12). Закрылся без нажатий на пульт — открыть снова.
+  // Время считаем шагами по 0,5 с, а не часами: они и прыгают
+  var guard = null;
+  function searching() {
+    var n = '';
+    try { n = Lampa.Controller.enabled().name; } catch (e) { /* старая Lampa */ }
+    return document.body.classList.contains('search--open') && n !== 'content' && n !== 'menu' && n !== 'head';
+  }
+  function hold(id, q) {
+    var g = guard = { n: 0, lost: 0, again: 0 };
+    var t = setInterval(function () {
+      if (guard !== g || ++g.n > 90 || document.hidden || Lampa.Player.opened()) { clearInterval(t); if (guard === g) guard = null; return; }
+      if (searching()) { g.lost = 0; return; }
+      if (++g.lost < 2) return;   // секунду нет — не мигание
+      g.lost = 0;
+      if (++g.again > 4) { guard = null; return; }
+      try {
+        if (document.body.classList.contains('search--open') && Lampa.Search.close) Lampa.Search.close();
+        Lampa.Search.open({ input: q });
+      } catch (e) { console.log('ArcTV', 'search again', e); }
+      get('/arctv/lampa/ack?id=' + encodeURIComponent(id) + '&s=again' + Math.round(g.n / 2), 8000, function () {});
+    }, 500);
+  }
+
   function handle(r) {
     if (r.id === lastId) return answer(r.id, lastState);          // ответ не дошёл — повторить, второй раз не выполнять
     if (r.cmd) {
@@ -297,12 +324,13 @@
       return setTimeout(report, 400);
     }
     if (Lampa.Player.opened() && !broken() && !r.force) return answer(r.id, 'busy');   // идёт фильм — спросит телефон
-    lastId = r.id; lastState = 'opened';
+    lastId = r.id; lastState = 'opened'; guard = null;
     try { Lampa.Controller.toContent(); } catch (e) { /* закрывать нечего */ }
     setTimeout(function () {
       var state = 'opened';
       try { Lampa.Search.open({ input: r.q }); } catch (e) { state = 'error'; console.log('ArcTV', 'search', e); }
       answer(r.id, state);
+      hold(r.id, r.q);
     }, 400);
   }
 
