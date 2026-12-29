@@ -14,7 +14,7 @@
 ## Как выпускать
 
 1. Код — ES5: без `let`, `const`, стрелочных функций и шаблонных строк (старые движки телевизоров).
-2. Номер — общий для приложения, сервера и интеграции: сейчас **1.8.0** (решение владельца 26.12.2026). Меняется в пяти местах: `ArcTV/config.xml`, `VERSION` в `ArcTV/js/server.js`, `arctv/config.yaml`, `arctv/app/package.json`, `custom_components/arctv/manifest.json`.
+2. Номер — общий для приложения, сервера и интеграции: сейчас **1.8.0** (решение владельца 26.12.2026); интеграция — 1.8.3, исправления только в ней. Меняется в пяти местах: `ArcTV/config.xml`, `VERSION` в `ArcTV/js/server.js`, `arctv/config.yaml`, `arctv/app/package.json`, `custom_components/arctv/manifest.json`.
 3. Проверки: `node app/ArcTV-tests/strict_test.js`, так же `epg_test.js`, `notify_test.js`, `ha_test.js`, `peer_test.js` (около минуты), `saver_test.js`.
 4. Orsay: `python3 app/ArcTV-Orsay/build_orsay.py` → `ArcTV_Orsay_<версия>.zip`. Папка `build/` и zip в git не хранятся.
 5. Отдельный коммит с названием `app <версия>: что изменено` (например, 1.2.8 — `e71edf6`). Метки не ставим.
