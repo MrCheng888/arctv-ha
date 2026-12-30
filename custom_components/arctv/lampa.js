@@ -1,5 +1,5 @@
 // ArcTV — плагин для Lampa (@VERSION@): поиск с телефона и голосом; что идёт, пауза, перемотка, серии — в Home Assistant;
-// окно звонка в дверь и строка сообщений поверх фильма.
+// окно звонка в дверь и строка сообщений поверх фильма; автовыбор TorrServer; без окон «купите Showy PRO».
 // Ждёт команды от Home Assistant и сообщает ему состояние плеера. Кнопки пульта не трогает, кроме зелёной, красной и Return, пока на экране окно звонка.
 // Ставится в Lampa: Настройки → Расширения → Добавить плагин → @BASE@/arctv/lampa.js
 (function () {
@@ -45,9 +45,222 @@
   function watch() {
     if (document.hidden || !ready() || !Lampa.Player.opened() || !broken()) { badAt = 0; return; }
     if (!badAt) { badAt = Date.now(); return; }
-    if (Date.now() - badAt < 4000) return;
+    if (Date.now() - badAt < (tsOn() && tsPlay() && !ts.alive ? 15000 : 4000)) return;   // встал TorrServer — сначала решит автовыбор
     badAt = 0;
     try { closePlayer(); Lampa.Noty.show('Видео остановилось с ошибкой, плеер закрыт'); } catch (e) { console.log('ArcTV', 'close', e); }
+  }
+
+  // ----- автовыбор TorrServer (1.2.5, решено пользователем 29–30.12) -----
+  // Ссылки — из настроек Lampa: основная и дополнительная; здесь только выбор между ними. Основной не ответил два раза
+  // подряд, а дополнительный отвечает — переключить. Вернуться — когда основной поработал и фильм не идёт.
+  // Фильм встал из-за своего сервера — закрыть плеер, вернуться к торрентам, попросить запустить снова: ссылки в списке
+  // файлов собраны для прежнего сервера. Счёт — секундами-шагами, не часами: они прыгают. Выключатель — в настройках TorrServer
+  var ts = { added: false, wait: 2, busy: false, bad: 0, good: 0, dead: 0, told: false, fast: true, pos: -1, stall: 0, alive: false };
+  var TS_NAME = { one: 'Основной', two: 'Дополнительный' };
+
+  function tsUrl(n) {
+    var u = text(Lampa.Storage.get(n === 'two' ? 'torrserver_url_two' : 'torrserver_url', ''));
+    return u ? String(Lampa.Utils.checkEmptyUrl(u)).replace(/\/+$/, '') : '';
+  }
+  function tsCur() { return Lampa.Storage.field('torrserver_use_link') === 'two' ? 'two' : 'one'; }
+  function tsOther(n) { return n === 'two' ? 'one' : 'two'; }
+  function tsOn() {
+    var a, b;
+    if (!ts.added || !Lampa.Storage.field('arctv_ts_auto')) return false;
+    a = tsUrl('one'); b = tsUrl('two');
+    return !!a && !!b && a !== b;
+  }
+
+  // С какого сервера идёт фильм; '' — не с них
+  function tsPlay() {
+    var d, u;
+    if (!Lampa.Player.opened()) return '';
+    d = (Lampa.Player.playdata && Lampa.Player.playdata()) || {};
+    u = String(d.url || '');
+    return u.indexOf(tsUrl('one') + '/') === 0 ? 'one' : u.indexOf(tsUrl('two') + '/') === 0 ? 'two' : '';
+  }
+
+  function tsAlive(url, done) {
+    var end = false, x, limit;
+    function fin(ok) { if (end) return; end = true; clearTimeout(limit); done(ok); }
+    function ask(method, path, body, no) {
+      x = new XMLHttpRequest();
+      x.onload = function () { if (x.status === 200 || x.status === 401 || x.status === 403) fin(true); else no(); };
+      x.onerror = x.onabort = no;
+      try { x.open(method, url + path, true); x.send(body); } catch (e) { no(); }
+    }
+    limit = setTimeout(function () { fin(false); try { x.abort(); } catch (e) { /* уже закрыт */ } }, 4000);   // свой срок: старые телевизоры не знают timeout
+    ask('GET', '/echo?t=' + Date.now(), null, function () {
+      if (!end) ask('POST', '/settings', '{"action":"get"}', function () { fin(false); });   // этим же запросом сервер проверяет сама Lampa
+    });
+  }
+
+  function tsModal() { return !!document.querySelector('.modal'); }
+  // Закрыть окно торрента (набор буфера, список файлов, загрузку) — как кнопкой «Назад»
+  function tsLeave(n) {
+    var c = '';
+    try {
+      c = Lampa.Controller.enabled().name;
+      if (c !== 'loading' && !(c === 'modal' && tsModal())) return;
+      Lampa.Controller.back();
+      if ((n || 0) < 2) setTimeout(function () { tsLeave((n || 0) + 1); }, 400);
+    } catch (e) { console.log('ArcTV', 'torrserver back', e); }
+  }
+  function tsSay(t, color) { notes.push({ text: t, color: color || '' }); showNote(); }
+  function tsSet(n) { ts.bad = ts.good = 0; Lampa.Storage.set('torrserver_use_link', n); }
+
+  function tsDecide(ok) {
+    var c = tsCur(), p = tsPlay(), o;
+    ts.wait = 30;
+    if (!ok.one && !ok.two) {
+      ts.good = 0;
+      if (++ts.dead < 3) { ts.wait = 5; return; }
+      if (!ts.told) { ts.told = true; tsSay('Не отвечают оба TorrServer: основной и дополнительный', 'red'); }
+      return;
+    }
+    ts.dead = 0; ts.told = false;
+    if (Lampa.Player.opened()) {
+      ts.good = 0;
+      if (!p) return;                                   // фильм не с TorrServer — не мешать
+      ts.alive = ok[p];
+      if (ok[p]) { ts.bad = 0; if (stalled()) ts.wait = 5; return; }
+      if (++ts.bad < 2) { ts.wait = 2; return; }
+      if (!stalled()) { ts.wait = 3; return; }          // ещё идёт из запаса — не прерывать
+      o = tsOther(p);
+      tsSet(o);
+      try { closePlayer(); } catch (e) { console.log('ArcTV', 'close', e); }
+      setTimeout(function () { tsLeave(); }, 500);
+      tsSay(TS_NAME[p] + ' TorrServer остановился, включён ' + TS_NAME[o].toLowerCase() + '. Запустите торрент снова', 'yellow');
+      return;
+    }
+    if (!ok[c]) {
+      if (++ts.bad < 2) { ts.wait = 2; return; }
+      o = tsOther(c);
+      tsSet(o);
+      if (tsModal()) { tsLeave(); tsSay(TS_NAME[c] + ' TorrServer не отвечает, включён ' + TS_NAME[o].toLowerCase() + '. Откройте торрент снова', 'yellow'); }
+      else tsSay(TS_NAME[c] + ' TorrServer не отвечает, включён ' + TS_NAME[o].toLowerCase());
+      ts.fast = false;
+      return;
+    }
+    ts.bad = 0;
+    if (c === 'two') {
+      ts.good = ok.one ? ts.good + 1 : 0;
+      if (ok.one && (ts.fast || ts.good >= 3) && !tsModal()) { tsSet('one'); tsSay('Основной TorrServer снова работает, включён он'); }   // окно торрента открыто — позже
+    }
+    ts.fast = false;
+  }
+
+  function stalled() { return broken() || ts.stall >= 6; }
+  function tsCheck() {
+    var ok = {}, left = 2;
+    ts.busy = true;
+    ['one', 'two'].forEach(function (n) {
+      tsAlive(tsUrl(n), function (r) {
+        ok[n] = r;
+        if (--left) return;
+        ts.busy = false;
+        if (document.hidden || !tsOn()) { ts.wait = 2; return; }
+        try { tsDecide(ok); } catch (e) { ts.wait = 30; console.log('ArcTV', 'torrserver', e); }
+      });
+    });
+  }
+
+  function tsInit() {
+    ts.added = true;
+    try {
+      Lampa.SettingsApi.addParam({
+        component: 'server', param: { name: 'arctv_ts_auto', type: 'trigger', 'default': true },
+        field: { name: 'Автовыбор TorrServer', description: 'Основная ссылка не отвечает — включить дополнительную, потом вернуться' }
+      });
+      Lampa.Storage.listener.follow('change', function (e) { if (/^(torrserver_url|torrserver_url_two|arctv_ts_auto)$/.test(e.name)) { ts.bad = ts.good = ts.dead = 0; ts.told = false; ts.wait = 1; } });
+      Lampa.Listener.follow('activity', function (e) { if (e.type === 'start' && e.component === 'torrents') ts.wait = 0; });   // перед просмотром
+    } catch (e) { ts.added = false; ts.off = true; console.log('ArcTV', 'torrserver init', e); }
+  }
+
+  // Раз в секунду: стоит ли картинка и не пора ли проверить
+  function tsTick() {
+    var v, now, was;
+    if (document.hidden || !ready() || ts.off) return;
+    if (!ts.added) tsInit();
+    if (!tsOn()) return;
+    was = stalled();
+    if (!broken()) ts.alive = ts.stall ? ts.alive : false;
+    if (tsPlay()) {
+      try { v = Lampa.PlayerVideo.video(); now = num(v.currentTime); } catch (e) { v = null; now = 0; }
+      if ((v && v.paused && !broken() && now) || Math.abs(now - ts.pos) > 0.05) ts.stall = 0; else ts.stall++;
+      ts.pos = now;
+    } else { ts.stall = 0; ts.pos = -1; }
+    if (stalled() && !was) ts.wait = 0;
+    if (ts.busy) return;
+    if (ts.wait > 0) { ts.wait--; return; }
+    tsCheck();
+  }
+
+  // ----- предложения купить Showy PRO (1.2.5, решено пользователем 30.12) -----
+  // Тексты и цвета каждый раз другие. Окно узнаём по кнопкам со сроками, рамку в списке — по значку «SHOWY PRO».
+  // Только прячем рекламу: платное не открывается. Выключатель — Настройки → Остальное
+  var ads = { added: false, tries: 0, err: 0 };
+  function tag(el) { return text(el.textContent).toLowerCase(); }
+
+  function adWindow() {
+    var b = document.querySelectorAll('.selector,.modal__button,.simple-button'), i, t, n = 0, el = null, seen = {};
+    for (i = 0; i < b.length; i++) {
+      t = b[i].textContent.length < 60 ? tag(b[i]) : '';
+      t = /^(подключить|вернуть|продлить|купить|оформить)?\s*(pro)?\s*на 6 месяцев$/.test(t) ? 'half' : /^(подключить|вернуть|продлить|купить|оформить)?\s*(pro)?\s*на (1 )?год$/.test(t) ? 'year' : t === 'другие сроки' ? 'more' : '';
+      if (t && !seen[t]) { seen[t] = 1; n++; el = b[i]; }
+    }
+    if (n < 2) return null;
+    while (el.parentNode && el.parentNode !== document.body && !/(^| )modal( |$)/.test(el.className)) el = el.parentNode;
+    return /pro|showy/i.test(el.textContent) ? el : null;
+  }
+
+  function adClose(el) {
+    var n = '';
+    el.style.opacity = '0';                              // не мелькать
+    if (++ads.tries < 4) {
+      try { n = Lampa.Controller.enabled().name; Lampa.Controller.back(); } catch (e) { console.log('ArcTV', 'showy', n, e); }
+      return;
+    }
+    if (/(^| )modal( |$)/.test(el.className)) { ads.tries = 0; Lampa.Modal.close(); Lampa.Controller.toggle('content'); }   // «Назад» окно не закрывает
+    else if (ads.tries === 4) { el.style.opacity = ''; }  // чужое окно без «Назад» — вернуть как было
+  }
+
+  function adFrames() {
+    var low = 'abcdefghijklmnopqrstuvwxyz', r, i, el, up, sel, list = [], hid = false, inner, k;
+    r = document.evaluate("//*[text()[normalize-space(translate(.,'" + low.toUpperCase() + "','" + low + "'))='showy pro']]", document.body, null, 7, null);
+    for (i = 0; i < r.snapshotLength; i++) list.push(r.snapshotItem(i));
+    for (i = 0; i < list.length; i++) {
+      el = list[i];
+      if (el.offsetParent === null || adIn(el, '.modal') || adIn(el, '.settings') || adIn(el, '.menu') || adIn(el, '.extensions')) continue;
+      // вверх до рамки: пока в родителе нет ничего выбираемого кроме неё самой
+      while ((up = el.parentNode) && up !== document.body && !/(^| )(scroll__body|activity)( |$)/.test(up.className)) {
+        sel = up.querySelectorAll('.selector'); inner = 0;
+        for (k = 0; k < sel.length; k++) if (el.contains(sel[k]) || sel[k] === el) inner++;
+        if (sel.length > inner || up.textContent.length > 600 || (/(^| )selector( |$)/.test(el.className))) break;
+        el = up;
+      }
+      if (el.textContent.length > 600) continue;
+      el.style.display = 'none'; el.classList.remove('selector'); el.classList.add('hide');
+      sel = el.querySelectorAll('.selector');
+      for (k = 0; k < sel.length; k++) sel[k].classList.remove('selector');
+      hid = true;
+    }
+    if (hid && Lampa.Controller.enabled().name === 'content') Lampa.Controller.toggle('content');   // пульт — на то, что осталось
+  }
+  function adIn(el, s) { while (el && el.nodeType === 1) { if ((' ' + el.className + ' ').indexOf(' ' + s.slice(1) + ' ') >= 0) return true; el = el.parentNode; } return false; }
+
+  function adTick() {
+    var el;
+    if (document.hidden || !ready() || ads.off) return;
+    if (!ads.added) {
+      ads.added = true;
+      try { Lampa.SettingsApi.addParam({ component: 'more', param: { name: 'arctv_showy_ads', type: 'trigger', 'default': true }, field: { name: 'Скрывать предложения Showy PRO', description: 'Окно и рамка с предложением купить PRO' } }); }
+      catch (e) { ads.off = true; return; }
+    }
+    if (Lampa.Player.opened() || !Lampa.Storage.field('arctv_showy_ads')) return;
+    el = adWindow();
+    if (el) adClose(el); else ads.tries = 0;
+    adFrames();
   }
 
   function info() {
@@ -353,11 +566,13 @@
 
   document.addEventListener('visibilitychange', function () {
     sent = '';
+    ts.fast = true; ts.wait = 2; ts.bad = ts.good = ts.dead = 0;   // проснулись — выбрать сервер сразу
     // Вышли из Lampa — плеер закрыть: в фоне связь с видео рвётся, и потом на экране ошибка (решено пользователем 26.12)
     if (document.hidden && ready() && Lampa.Player.opened()) { try { closePlayer(); } catch (e) { console.log('ArcTV', 'close', e); } }
     if (document.hidden && poll) { try { poll.abort(); } catch (e) { /* уже закрыт */ } }
     report();
   });
-  setInterval(function () { watch(); report(); }, 1000);
+  setInterval(function () { try { tsTick(); } catch (e) { console.log('ArcTV', 'torrserver', e); } watch(); report(); }, 1000);
+  setInterval(function () { try { adTick(); ads.err = 0; } catch (e) { console.log('ArcTV', 'showy', e); if (++ads.err > 5) ads.off = true; } }, 300);   // не получается — выключить только это
   loop();
 })();

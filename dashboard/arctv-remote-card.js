@@ -1,6 +1,6 @@
-// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.7.0, 26.12.2026).
+// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.8.0, 30.12.2026).
 // Кнопки идут в remote.send_command интеграции Samsung. Описание и пример настройки — README.md рядом.
-const VERSION = '1.7.0';
+const VERSION = '1.8.0';
 const HOLD_MS = 500;   // питание — удержанием: и включить, и выключить
 const KEYS = {
   source: 'KEY_SOURCE', ttx: 'KEY_TTX_MIX', prech: 'KEY_PRECH', volup: 'KEY_VOLUP', voldown: 'KEY_VOLDOWN', mute: 'KEY_MUTE',
@@ -221,6 +221,13 @@ class ArcTVRemoteCard extends HTMLElement {
   }
 
   // ----- поиск в Lampa: у комнаты lampa: true -----
+  // 1.8.0: телевизор сам не включается (нет can_turn_on, Orsay) — кнопка только пока Lampa открыта; начали набирать — не прячем
+  _findShow() {
+    const r = this._room, p = this._state(r.lampa_player);
+    const can = !!r.lampa && (!!r.can_turn_on || !r.lampa_player || (!!p && !DEAD.includes(p.state)));
+    this._find.style.display = can || (r.lampa && !this._box.hidden) ? '' : 'none';
+  }
+
   _buildFind() {
     const d = this._find = document.createElement('div'); d.className = 'find';
     this._findBtn = this._btn({ icon: 'mdi:magnify', text: 'Поиск в Lampa' }, () => { this._findOpen(true); this._inp.focus(); });
@@ -249,7 +256,7 @@ class ArcTVRemoteCard extends HTMLElement {
   _findOpen(open) {
     this._findStop();
     this._box.hidden = !open; this._findBtn.hidden = open;
-    this._find.style.display = this._room.lampa ? '' : 'none';
+    this._findShow();
     if (!open) this._inp.value = '';
     this._findSay('', '');
   }
@@ -338,6 +345,7 @@ class ArcTVRemoteCard extends HTMLElement {
     let extra = on && inf && !DEAD.includes(inf.state) ? inf.state : '';
     const ch = this._state(r.channel);   // канал — только пока открыт Кинозал (channel_app)
     if (extra && extra === r.channel_app && ch && !DEAD.includes(ch.state)) extra = ch.state;
+    this._findShow();
     const film = on ? this._film(r.lampa_player) : '';
     this._info.className = this._msg ? 'err' : film ? 'film' : '';
     this._info.textContent = this._msg || film || (on ? extra || 'телевизор включён' : 'телевизор выключен');
