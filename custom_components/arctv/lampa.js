@@ -8,6 +8,34 @@
   window.arctv_lampa = '@VERSION@';
   var BASE = '@BASE@', lastId = '', lastState = '', fails = 0, poll = null, sent = '', sentPos = 0, sentAt = 0, busy = false, first = true;
 
+  // ----- старые телевизоры (1.2.6, Гостиная 30.12) -----
+  // Нет MutationObserver — Lampa ставит замену, которая ~30 раз в секунду сверяет всю страницу: процессор занят только ею.
+  // Сверяем, лишь когда на странице что-то добавили или убрали, и тем реже, чем дольше длится одна сверка
+  function easeObserver() {
+    var M = window.MutationObserver, P = M && M.prototype, take, look, n = 0, seen = 0, el;
+    function up() { n++; }
+    if (!M || !M._period || !P || !P.takeRecords || !P.observe) return false;   // настоящий MutationObserver
+    M._period = 200;
+    document.addEventListener('DOMNodeInserted', up, true);
+    document.addEventListener('DOMNodeRemoved', up, true);
+    el = document.createElement('i'); document.body.appendChild(el); document.body.removeChild(el);
+    seen = n;                                            // телевизор сообщает об изменениях
+    take = P.takeRecords; look = P.observe;
+    P.observe = function (t, c) { if (c && (c.attributes || c.attributeFilter || c.characterData)) this._arctvAll = true; return look.apply(this, arguments); };
+    P.takeRecords = function () {
+      var t = Date.now(), r;
+      if (this._arctvNext && t < this._arctvNext && this._arctvNext - t < 5000) return [];   // часы могли прыгнуть
+      if (seen && !this._arctvAll && this._arctvN === n) return [];
+      this._arctvN = n;
+      r = take.call(this);
+      this._arctvNext = Date.now() + Math.min(3000, Math.max(0, Date.now() - t) * 4);
+      return r;
+    };
+    return true;
+  }
+  var slow = false;
+  try { slow = easeObserver(); } catch (e) { console.log('ArcTV', 'observer', e); }
+
   function get(path, timeout, done) {
     var x = new XMLHttpRequest(), end = false;
     function fin(r) { if (!end) { end = true; done(r); } }
@@ -145,7 +173,7 @@
     ts.bad = 0;
     if (c === 'two') {
       ts.good = ok.one ? ts.good + 1 : 0;
-      if (ok.one && (ts.fast || ts.good >= 3) && !tsModal()) { tsSet('one'); tsSay('Основной TorrServer снова работает, включён он'); }   // окно торрента открыто — позже
+      if (ok.one && (ts.fast || ts.good >= 3) && !tsModal()) { tsSet('one'); tsSay('Основной TorrServer снова работает'); }   // окно торрента открыто — позже
     }
     ts.fast = false;
   }
@@ -573,6 +601,6 @@
     report();
   });
   setInterval(function () { try { tsTick(); } catch (e) { console.log('ArcTV', 'torrserver', e); } watch(); report(); }, 1000);
-  setInterval(function () { try { adTick(); ads.err = 0; } catch (e) { console.log('ArcTV', 'showy', e); if (++ads.err > 5) ads.off = true; } }, 300);   // не получается — выключить только это
+  setInterval(function () { try { adTick(); ads.err = 0; } catch (e) { console.log('ArcTV', 'showy', e); if (++ads.err > 5) ads.off = true; } }, slow ? 1500 : 300);   // не получается — выключить только это
   loop();
 })();
