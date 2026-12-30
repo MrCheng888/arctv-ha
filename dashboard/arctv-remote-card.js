@@ -1,6 +1,6 @@
-// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.8.1, 30.12.2026).
+// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.9.0, 30.12.2026).
 // Кнопки идут в remote.send_command интеграции Samsung. Описание и пример настройки — README.md рядом.
-const VERSION = '1.8.1';
+const VERSION = '1.9.0';
 const WAIT_MS = { on: 35000, off: 15000 };   // сколько ждать ответа телевизора: просыпается 11–14 с, сразу после выключения — дольше (1.8.1)
 const HOLD_MS = 500;   // питание — удержанием: и включить, и выключить
 const KEYS = {
@@ -23,6 +23,8 @@ const FIND = {
 };
 // ⏮ ⏭ — серии в Lampa или передачи в Кинозале: что на экране. Можно ли — supported_features плеера
 const SKIP = { prev: { bit: 16, service: 'media_previous_track' }, next: { bit: 32, service: 'media_next_track' } };
+// Цвет рамки сообщения (1.9.0): пока открыто поле «Написать сообщение», цветные клавиши выбирают его
+const TINT = { red: 'красная', green: 'зелёная', yellow: 'жёлтая', blue: 'синяя' };
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
 
 const CSS = `
@@ -72,6 +74,10 @@ ha-icon{--mdc-icon-size:22px;pointer-events:none}
 .st:empty{display:none}
 .st.good{color:#8fd6a8}.st.bad{color:#ff9a94}.st.ask{color:#f2d06b}
 .yn button{height:38px}
+.ln input.c-red{border-color:#e5483c;box-shadow:0 0 0 2px #e5483c}.ln input.c-green{border-color:#35a56b;box-shadow:0 0 0 2px #35a56b}
+.ln input.c-yellow{border-color:#f0cf2e;box-shadow:0 0 0 2px #f0cf2e}.ln input.c-blue{border-color:#5b9bea;box-shadow:0 0 0 2px #5b9bea}
+.ln input[class^=c-]:focus{outline:0}
+.clr.pick{box-shadow:0 0 0 2px #17181a,0 0 0 4px #fff}
 .num{font-size:22px;font-weight:500}
 .rock{display:flex;flex-direction:column;align-items:stretch;justify-content:space-between;height:112px;border-radius:9px;border:1px solid #0a0a0b;box-shadow:inset 0 1px 0 #5a5e63,0 1px 2px #000;background:linear-gradient(#3f4347,#2a2d30);overflow:hidden}
 .rock button{border:0;border-radius:0;height:44px;background:none;box-shadow:none}
@@ -118,7 +124,7 @@ class ArcTVRemoteCard extends HTMLElement {
   }
 
   disconnectedCallback() {
-    this._holdEnd(); this._findStop();
+    this._holdEnd(); this._findStop(); this._noteStop();
     clearInterval(this._tick);
     window.removeEventListener('location-changed', this._onLoc);
   }
@@ -211,6 +217,7 @@ class ArcTVRemoteCard extends HTMLElement {
     this._top = this._row('c2 top', []);
     card.append(this._top);
     card.append(this._buildFind());
+    card.append(this._buildNote());
     card.append(this._row('c3 g', [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n).concat([k('ttx', 'mdi:text-box-outline', 'Телетекст', 'TTX', 'two'), n(0), k('prech', 'mdi:swap-horizontal', 'Предыдущий канал', 'Пред.', 'two')])));
     const mid = document.createElement('div'); mid.className = 'mid';
     mid.append(this._btn(k('mute', 'mdi:volume-mute', 'Без звука', 'Без звука', 'two')), this._btn(k('list', 'mdi:format-list-bulleted', 'Список каналов', 'Список', 'two')));
@@ -266,10 +273,95 @@ class ArcTVRemoteCard extends HTMLElement {
 
   _findOpen(open) {
     this._findStop();
+    if (open) this._noteOpen(false);   // открыто одно поле
     this._box.hidden = !open; this._findBtn.hidden = open;
     this._findShow();
     if (!open) this._inp.value = '';
     this._findSay('', '');
+  }
+
+  // ----- сообщение на экран (1.9.0): у комнаты message: notify.arctv_… -----
+  // Кнопка — пока на экране Lampa (плагин на связи) или Кинозал (arctv_mode); начали писать — не прячем
+  _noteCan(r = this._room) {
+    if (!r.message || !this._isOn(r)) return false;
+    const l = this._state(r.lampa_player), p = this._state(r.player), m = p && p.attributes && p.attributes.arctv_mode;
+    return (!!l && !DEAD.includes(l.state)) || (!!m && !DEAD.includes(m));
+  }
+
+  _noteShow() { this._note.style.display = this._noteCan() || !this._nbox.hidden ? '' : 'none'; }
+
+  _buildNote() {
+    const d = this._note = document.createElement('div'); d.className = 'find';
+    this._noteBtn = this._btn({ icon: 'mdi:message-text-outline', text: 'Написать сообщение' }, () => { this._findOpen(false); this._noteOpen(true); this._ninp.focus(); });
+    const box = this._nbox = document.createElement('div'); box.className = 'box';
+    const ln = document.createElement('div'); ln.className = 'ln';
+    const inp = this._ninp = document.createElement('input');
+    inp.type = 'text'; inp.maxLength = 200; inp.placeholder = 'Сообщение'; inp.enterKeyHint = 'done'; inp.autocomplete = 'off';
+    inp.setAttribute('aria-label', 'Сообщение на телевизор');
+    ['keydown', 'keyup', 'keypress'].forEach((ev) => inp.addEventListener(ev, (e) => e.stopPropagation()));
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') inp.blur(); });
+    inp.addEventListener('input', () => { this._noteStop(); this._noteSay('', ''); });
+    const go = this._ngo = this._btn({ text: 'Отправить', cls: 'go' }, () => this._noteGo());
+    const x = this._btn({ icon: 'mdi:close', cls: 'x', label: 'Стереть или закрыть' }, () => {
+      if (inp.value) { inp.value = ''; this._noteStop(); this._noteSay('', ''); inp.focus(); } else { inp.blur(); this._noteOpen(false); }
+    });
+    ln.append(inp, x);
+    this._nst = document.createElement('div'); this._nst.setAttribute('aria-live', 'polite');
+    box.append(ln, go, this._nst);
+    d.append(this._noteBtn, box);
+    this._noteOpen(false);
+    return d;
+  }
+
+  _noteOpen(open) {
+    if (!this._nbox) return;
+    this._noteStop();
+    this._nbox.hidden = !open; this._noteBtn.hidden = open;
+    if (!open) this._ninp.value = '';
+    this._noteTint('');
+    this._noteShow();
+  }
+
+  // Цвет: клавиша — выбрать, та же ещё раз — снова обычная рамка
+  _noteTint(c) {
+    this._tint = c && c !== this._tint ? c : '';
+    this._ninp.className = this._tint ? 'c-' + this._tint : '';
+    Object.keys(TINT).forEach((x) => {
+      const b = this.shadowRoot.querySelector('[data-key=' + x + ']');
+      if (b) b.classList.toggle('pick', x === this._tint);
+    });
+    this._noteSay('', '');
+  }
+
+  _noteSay(cls, text) {
+    this._nst.className = 'st ' + cls;
+    this._nst.textContent = text || (this._tint ? 'Рамка ' + TINT[this._tint] : 'Цвет рамки — цветными клавишами внизу');
+    this._ngo.disabled = !this._ninp.value.trim() || cls === 'wait' || cls === 'good';   // двойное нажатие — одно сообщение
+  }
+
+  _noteStop() { clearTimeout(this._noteW); this._noteN = (this._noteN || 0) + 1; }
+
+  async _noteGo() {
+    const text = this._ninp.value.trim(), r = this._room;
+    if (!text || !this._hass || this._ngo.disabled) return;
+    this._noteStop();
+    const n = this._noteN;
+    this._ninp.blur();
+    if (!this._noteCan(r)) { this._noteSay('bad', 'На телевизоре закрыты Lampa и Кинозал'); this._haptic('warning'); return; }
+    this._noteSay('wait', 'Отправляю…');
+    this._noteW = setTimeout(() => { if (n === this._noteN) { this._noteStop(); this._noteSay('bad', 'Нет ответа от Home Assistant'); } }, 15000);
+    try {
+      await this._hass.callService('arctv', 'send_message', this._tint ? { message: text, color: this._tint } : { message: text }, { entity_id: r.message });
+      if (n !== this._noteN) return;
+      this._noteStop();
+      this._noteSay('good', 'Отправлено'); this._haptic('success');
+      const m = this._noteN;
+      this._noteW = setTimeout(() => { if (m === this._noteN) this._noteOpen(false); }, 2000);
+    } catch (e) {
+      if (n !== this._noteN) return;
+      this._noteStop();
+      this._noteSay('bad', 'Не получилось: ' + ((e && e.message) || 'ошибка'));
+    }
   }
 
   _findSync() { this._go.disabled = !this._inp.value.trim() || this._st.classList.contains('wait'); }   // двойное нажатие — один поиск
@@ -332,6 +424,7 @@ class ArcTVRemoteCard extends HTMLElement {
     this._msg = null;
     try { localStorage.setItem('arctv-remote-room', this._room.name); } catch (e) { /* хранилище недоступно */ }
     this._findOpen(false);
+    this._noteOpen(false);
     this._buildTop();
     this._update();
   }
@@ -356,7 +449,7 @@ class ArcTVRemoteCard extends HTMLElement {
     let extra = on && inf && !DEAD.includes(inf.state) ? inf.state : '';
     const ch = this._state(r.channel);   // канал — только пока открыт Кинозал (channel_app)
     if (extra && extra === r.channel_app && ch && !DEAD.includes(ch.state)) extra = ch.state;
-    this._findShow();
+    this._findShow(); this._noteShow();
     const film = on ? this._film(r.lampa_player) : '';
     const wait = this._waiting();
     this._power.classList.toggle('wait', !!wait);
@@ -427,6 +520,7 @@ class ArcTVRemoteCard extends HTMLElement {
 
   _key(name) {
     const r = this._room;
+    if (TINT[name] && this._nbox && !this._nbox.hidden) { this._haptic('light'); this._noteTint(name); return; }   // пишут сообщение — это цвет рамки
     if (!this._isOn(r)) { this._say('Телевизор выключен'); return; }
     if (SKIP[name]) {
       const id = this._skip(name);
