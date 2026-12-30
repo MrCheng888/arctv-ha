@@ -1,9 +1,9 @@
-// Пульт для музыкальных устройств — карточка панели Home Assistant (1.14.0, 26.12.2026). Пара к arctv-remote-card.
+// Пульт для музыкальных устройств — карточка панели Home Assistant (1.15.0, 30.12.2026). Пара к arctv-remote-card.
 // Питание, громкость, источник, ⏮ ⏯ ⏹ ⏭ — службы media_player; остальное — свои команды
 // аппарата: адрес с «/» и короткие команды — denonavr.get_command, XML («<…») — служба из настройки app (rest_command),
 // «>…» — telnet, служба из настройки telnet (shell_command).
 // Команды кнопок меняются в настройке (commands) без правки кода. Описание — README.md рядом.
-const VERSION = '1.14.0';
+const VERSION = '1.15.0';
 const HOLD_MS = 500;    // питание (и включить, и выключить) «Стоп» и «Инфо» — удержанием
 const SPK_MS = 1000;    // колонки A / B — удержанием
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
@@ -315,7 +315,7 @@ class ArcTVMusicCard extends HTMLElement {
     nm.append(this._name, this._info);
     card.append(nm);
 
-    const scr = this._scr = document.createElement('div'); scr.className = 'scr off'; scr.hidden = this._noScr();
+    const scr = this._scr = document.createElement('div'); scr.className = 'scr off'; scr.hidden = true;   // откроет _update: аппарат включён и экранчик не закрыт кнопкой «Инфо»
     this._cover = document.createElement('div'); this._cover.className = 'cv';
     const tx = document.createElement('div');
     this._lines = [0, 1, 2].map(() => { const p = document.createElement('p'); tx.append(p); return p; });
@@ -411,6 +411,7 @@ class ArcTVMusicCard extends HTMLElement {
     this.shadowRoot.querySelector('[data-key=music]').disabled = !(d.dlna && d.library);
     const idle = !on && !nas && act !== d.player;   // выключен — работают питание, «Музыка» и «Избранное» (решено 26.12)
     this.shadowRoot.querySelectorAll('ha-card button[data-key]').forEach((b) => { const x = b.dataset.key; if (x !== 'music' && x !== 'fav' && (x !== 'favadd' || idle)) b.disabled = idle; });
+    this._scr.hidden = idle || this._noScr();   // выключен — экранчика нет; включили — как оставили кнопкой «Инфо» (решено 30.12)
     this.shadowRoot.querySelector('[data-key=info]').classList.toggle('act', !this._scr.hidden);
     ['shuffle', 'repeat'].forEach((x) => this.shadowRoot.querySelector('[data-key=' + x + ']').classList.toggle('act', nas ? !!Q[x] && Q[x] !== 'off' : act !== d.player && (src === 'CD' ? /ON|ONE|ALL/.test(x === 'shuffle' ? R.cdShf : R.cdRep) : NETS.includes(src) && /ON|ONE|ALL/.test(x === 'shuffle' ? R.netShf : R.netRep))));
     Object.keys(SOURCES).forEach((x) => this.shadowRoot.querySelector('[data-key=' + x + ']').classList.toggle('act', !!src && this._sources(x).includes(src)));
@@ -433,7 +434,7 @@ class ArcTVMusicCard extends HTMLElement {
     return String((x && x.name) || (s && s.attributes.media_album_name) || 'Радио').replace(/^[#\s]+/, '');
   }
 
-  _noScr() { try { return localStorage.getItem('arctv-music-screen') === '0'; } catch (e) { return false; } }
+  _noScr() { try { return localStorage.getItem('arctv-music-screen') === '0'; } catch (e) { return !!this._scrNo; } }
 
   _source(a) { const x = this._real.src || a.source || ''; return NAMES[x] || x; }
   _muted() { const s = this._state(this._dev.media_player); return this._real.mute !== undefined ? this._real.mute : !!(s && s.attributes.is_volume_muted); }
@@ -441,8 +442,8 @@ class ArcTVMusicCard extends HTMLElement {
 
   _key(key) {
     if (key === 'info' && !(this._dev.commands || {}).info) {   // открыть или закрыть экранчик; телефон помнит (решено 26.12)
-      this._scr.hidden = !this._scr.hidden;
-      try { localStorage.setItem('arctv-music-screen', this._scr.hidden ? '0' : '1'); } catch (e) { /* хранилище недоступно */ }
+      this._scrNo = !this._noScr();
+      try { localStorage.setItem('arctv-music-screen', this._scrNo ? '0' : '1'); } catch (e) { /* хранилище недоступно */ }
       this._update();
       return;
     }

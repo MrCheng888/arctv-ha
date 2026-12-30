@@ -1,6 +1,6 @@
-// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.9.0, 30.12.2026).
+// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.9.1, 30.12.2026).
 // Кнопки идут в remote.send_command интеграции Samsung. Описание и пример настройки — README.md рядом.
-const VERSION = '1.9.0';
+const VERSION = '1.9.1';
 const WAIT_MS = { on: 35000, off: 15000 };   // сколько ждать ответа телевизора: просыпается 11–14 с, сразу после выключения — дольше (1.8.1)
 const HOLD_MS = 500;   // питание — удержанием: и включить, и выключить
 const KEYS = {
@@ -23,7 +23,7 @@ const FIND = {
 };
 // ⏮ ⏭ — серии в Lampa или передачи в Кинозале: что на экране. Можно ли — supported_features плеера
 const SKIP = { prev: { bit: 16, service: 'media_previous_track' }, next: { bit: 32, service: 'media_next_track' } };
-// Цвет рамки сообщения (1.9.0): пока открыто поле «Написать сообщение», цветные клавиши выбирают его
+// Цвет рамки сообщения (1.9.0): пока открыто поле «Сообщение», цветные клавиши выбирают его
 const TINT = { red: 'красная', green: 'зелёная', yellow: 'жёлтая', blue: 'синяя' };
 const DEAD = ['off', 'unavailable', 'unknown', 'standby'];
 
@@ -292,7 +292,7 @@ class ArcTVRemoteCard extends HTMLElement {
 
   _buildNote() {
     const d = this._note = document.createElement('div'); d.className = 'find';
-    this._noteBtn = this._btn({ icon: 'mdi:message-text-outline', text: 'Написать сообщение' }, () => { this._findOpen(false); this._noteOpen(true); this._ninp.focus(); });
+    this._noteBtn = this._btn({ icon: 'mdi:message-text-outline', text: 'Сообщение' }, () => { this._findOpen(false); this._noteOpen(true); this._ninp.focus(); });
     const box = this._nbox = document.createElement('div'); box.className = 'box';
     const ln = document.createElement('div'); ln.className = 'ln';
     const inp = this._ninp = document.createElement('input');
