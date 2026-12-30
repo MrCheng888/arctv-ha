@@ -1,6 +1,7 @@
-// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.8.0, 30.12.2026).
+// Пульт для телевизоров Samsung с переключателем комнат — карточка панели Home Assistant (1.8.1, 30.12.2026).
 // Кнопки идут в remote.send_command интеграции Samsung. Описание и пример настройки — README.md рядом.
-const VERSION = '1.8.0';
+const VERSION = '1.8.1';
+const WAIT_MS = { on: 35000, off: 15000 };   // сколько ждать ответа телевизора: просыпается 11–14 с, сразу после выключения — дольше (1.8.1)
 const HOLD_MS = 500;   // питание — удержанием: и включить, и выключить
 const KEYS = {
   source: 'KEY_SOURCE', ttx: 'KEY_TTX_MIX', prech: 'KEY_PRECH', volup: 'KEY_VOLUP', voldown: 'KEY_VOLDOWN', mute: 'KEY_MUTE',
@@ -48,6 +49,8 @@ ha-icon{--mdc-icon-size:22px;pointer-events:none}
 .name span.film{white-space:pre}
 .name span.err{color:#ff9a94;white-space:normal}
 .head .power{width:48px;height:48px;border-radius:50%;background:linear-gradient(#ee4b40,#c22a21);box-shadow:inset 0 1px 0 #ff9a94,0 1px 2px #000;color:#fff}
+.head .power{touch-action:none}
+.power.wait{opacity:.55}
 .power::after{content:"";position:absolute;inset:0;background:#fff;opacity:.45;transform:scaleY(0);transform-origin:bottom}
 .power.hold::after{transform:scaleY(1);transition:transform ${HOLD_MS}ms linear}
 .top{gap:9px;margin-top:7px}
@@ -186,8 +189,16 @@ class ArcTVRemoteCard extends HTMLElement {
     } else this._rooms = null;
 
     const pw = this._power = this._btn({ icon: 'mdi:power', label: 'Питание', cls: 'power' }, () => {});
-    pw.addEventListener('pointerdown', (e) => { if (e.button === 0 || e.pointerType !== 'mouse') this._holdStart(); });
-    ['pointerup', 'pointerleave', 'pointercancel', 'blur'].forEach((ev) => pw.addEventListener(ev, () => this._holdEnd()));
+    pw.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      try { pw.setPointerCapture(e.pointerId); } catch (x) { /* старый браузер */ }   // палец чуть сдвинулся — удержание не сбрасывать
+      this._holdStart();
+    });
+    pw.addEventListener('pointermove', (e) => {
+      const r = pw.getBoundingClientRect(), d = 24;   // ушёл далеко — передумал
+      if (e.clientX < r.left - d || e.clientX > r.right + d || e.clientY < r.top - d || e.clientY > r.bottom + d) this._holdEnd();
+    });
+    ['pointerup', 'pointercancel', 'blur'].forEach((ev) => pw.addEventListener(ev, () => this._holdEnd()));
     pw.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) this._holdStart(); });
     pw.addEventListener('keyup', () => this._holdEnd());
     pw.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -347,8 +358,10 @@ class ArcTVRemoteCard extends HTMLElement {
     if (extra && extra === r.channel_app && ch && !DEAD.includes(ch.state)) extra = ch.state;
     this._findShow();
     const film = on ? this._film(r.lampa_player) : '';
-    this._info.className = this._msg ? 'err' : film ? 'film' : '';
-    this._info.textContent = this._msg || film || (on ? extra || 'телевизор включён' : 'телевизор выключен');
+    const wait = this._waiting();
+    this._power.classList.toggle('wait', !!wait);
+    this._info.className = this._msg ? 'err' : film && !wait ? 'film' : '';
+    this._info.textContent = this._msg || wait || film || (on ? extra || 'телевизор включён' : 'телевизор выключен');
     Object.keys(SKIP).forEach((x) => { this.shadowRoot.querySelector('[data-key=' + x + ']').disabled = !this._skip(x); });
     const mp = this._state(r.media_player), mute = this.shadowRoot.querySelector('[data-key=mute]'), muted = on && !!(mp && mp.attributes && mp.attributes.is_volume_muted);
     mute.classList.toggle('act', muted); mute.setAttribute('aria-pressed', String(muted));   // звук выключен — кнопка светится
@@ -362,7 +375,7 @@ class ArcTVRemoteCard extends HTMLElement {
   }
 
   _holdStart() {
-    if (!this._hass || this._holdT) return;
+    if (!this._hass || this._holdT || this._waiting()) return;   // ждём телевизор — второе нажатие не нужно
     const on = this._isOn();
     if (!on && !this._room.can_turn_on) { this._say('Включается только своим пультом'); return; }
     const target = this._room.media_player;   // комнату не сменить посреди удержания
@@ -370,9 +383,28 @@ class ArcTVRemoteCard extends HTMLElement {
     this._holdT = setTimeout(() => {
       this._holdEnd(true);
       this._haptic('success');
-      if (!on) this._say('включаю…', 6000);
+      this._waitFor(target, on ? 'off' : 'on');
       this._call('media_player', on ? 'turn_off' : 'turn_on', { entity_id: target });
     }, HOLD_MS);
+  }
+
+  // «включаю…» / «выключаю…» — пока телевизор не ответит (1.8.1)
+  _waitFor(id, want) {
+    this._waits = this._waits || {};
+    clearTimeout((this._waits[id] || {}).t);
+    this._waits[id] = { want, t: setTimeout(() => {
+      delete this._waits[id];
+      if (this._room.media_player === id) this._say('Телевизор не ответил, попробуйте ещё раз'); else this._update();
+    }, WAIT_MS[want]) };
+    this._msg = null;
+    this._update();
+  }
+
+  _waiting() {
+    const id = this._room.media_player, w = (this._waits || {})[id];
+    if (!w) return '';
+    if (this._isOn() === (w.want === 'on')) { clearTimeout(w.t); delete this._waits[id]; return ''; }
+    return w.want === 'on' ? 'включаю…' : 'выключаю…';
   }
 
   _holdEnd(done) {
@@ -407,7 +439,7 @@ class ArcTVRemoteCard extends HTMLElement {
   async _call(domain, service, data) {
     if (!this._hass) return;
     this._haptic('light');
-    try { await this._hass.callService(domain, service, data); } catch (e) { this._say('Не получилось: ' + ((e && e.message) || 'ошибка')); }
+    try { await this._hass.callService(domain, service, data); } catch (e) { const w = (this._waits || {})[data.entity_id]; if (w && /^turn_/.test(service)) { clearTimeout(w.t); delete this._waits[data.entity_id]; } this._say('Не получилось: ' + ((e && e.message) || 'ошибка')); }
   }
 
   _haptic(type) { this.dispatchEvent(new CustomEvent('haptic', { detail: type, bubbles: true, composed: true })); }
