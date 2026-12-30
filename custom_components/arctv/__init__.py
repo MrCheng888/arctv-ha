@@ -70,6 +70,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ArcTVConfigEntry) -> boo
     await async_setup_music(hass)
     from .radio import async_setup_radio   # 1.6.5: станции из Music Assistant
     async_setup_radio(hass)
+    from .const import CONF_TORR, CONF_TORR_TVS
+    from .torr import async_setup_torr   # 1.9.0: фильмы с TorrServer на старых Samsung — короткое оглавление MKV
+    entry.async_on_unload(await async_setup_torr(hass, entry.options.get(CONF_TORR), entry.options.get(CONF_TORR_TVS)))
     entry.async_on_unload(entry.add_update_listener(_options_changed))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

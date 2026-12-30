@@ -157,15 +157,22 @@
           "lampa_tvs": "TVs with Lampa only",
           "door_camera": "Doorbell: camera",
           "door_open": "Doorbell: \"open the door\" script",
-          "door_hangup": "Doorbell: \"dismiss the call\" script"
+          "door_hangup": "Doorbell: \"dismiss the call\" script",
+          "torr": "TorrServer for old Samsung TVs",
+          "torr_tvs": "TorrServer: while this TV is on"
         },
         "data_description": {
           "lampa_tvs": "No ArcTV app, but Lampa with the ArcTV plugin. Pick the TV entity; the room comes from its area.",
           "door_camera": "Picture in the doorbell window over a film in Lampa. Empty — no picture.",
           "door_open": "Green button in the doorbell window in Lampa (press twice, only during a call). Empty — no button.",
-          "door_hangup": "Red button in the doorbell window in Lampa. Empty — no button."
+          "door_hangup": "Red button in the doorbell window in Lampa. Empty — no button.",
+          "torr": "\"Port=TorrServer address:port\", a spare one after \"|\", e.g. 8091=192.168.1.10:8090|192.168.1.11:8090. In Lampa on an Orsay TV use the HA address with this port: MKV films open in seconds instead of minutes. If the first does not answer, the spare is used. Empty — off.",
+          "torr_tvs": "The port is open only while at least one of these is on. Empty — always."
         }
       }
+    },
+    "error": {
+      "torr": "Expected \"port=address:port\", e.g. 8091=192.168.1.10:8090. Port from 1024, no repeats."
     }
   }
 }

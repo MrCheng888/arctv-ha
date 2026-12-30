@@ -11,8 +11,9 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.core import callback
 from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
 
-from .const import CONF_DOOR_CAMERA, CONF_DOOR_HANGUP, CONF_DOOR_OPEN, CONF_KEY, CONF_LAMPA_TVS, CONF_URL, DEFAULT_URL, DOMAIN
+from .const import CONF_DOOR_CAMERA, CONF_DOOR_HANGUP, CONF_DOOR_OPEN, CONF_KEY, CONF_LAMPA_TVS, CONF_TORR, CONF_TORR_TVS, CONF_URL, DEFAULT_URL, DOMAIN
 from .coordinator import ArcTVApi, ArcTVError
+from .torr import parse_routes
 
 
 class ArcTVConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -58,9 +59,18 @@ class ArcTVOptionsFlow(OptionsFlow):
         tvs = list(((c.data if c else None) or {}).get("tvs") or [])
         names = {tv["id"]: (tv.get("name") or tv["id"]) for tv in tvs}
         cur = dict(entry.options.get("power") or {})
+        errors: dict[str, str] = {}
+        torr = entry.options.get(CONF_TORR) or ""
         if user_input is not None:
+            torr = (user_input.get(CONF_TORR) or "").strip()
+            try:
+                parse_routes(torr)
+            except ValueError:
+                errors[CONF_TORR] = "torr"
+        if user_input is not None and not errors:
             power = {tid: user_input[n] for tid, n in names.items() if user_input.get(n)}
-            return self.async_create_entry(data={**entry.options, "power": power, CONF_LAMPA_TVS: user_input.get(CONF_LAMPA_TVS) or [],
+            return self.async_create_entry(data={**entry.options, "power": power, CONF_LAMPA_TVS: user_input.get(CONF_LAMPA_TVS) or [], CONF_TORR: torr,
+                                                 CONF_TORR_TVS: user_input.get(CONF_TORR_TVS) or [],
                                                  **{k: user_input.get(k) or "" for k in (CONF_DOOR_CAMERA, CONF_DOOR_OPEN, CONF_DOOR_HANGUP)}})
         fields: dict[Any, Any] = {}
         for tid, n in names.items():
@@ -74,4 +84,11 @@ class ArcTVOptionsFlow(OptionsFlow):
             fields[vol.Optional(key, description={"suggested_value": entry.options.get(key) or None})] = EntitySelector(
                 EntitySelectorConfig(domain=domain)
             )
-        return self.async_show_form(step_id="init", data_schema=vol.Schema(fields))
+        fields[vol.Optional(CONF_TORR, description={"suggested_value": torr})] = str
+        fields[vol.Optional(CONF_TORR_TVS, description={"suggested_value": entry.options.get(CONF_TORR_TVS) or []})] = EntitySelector(
+            EntitySelectorConfig(domain="media_player", multiple=True)
+        )
+        schema = vol.Schema(fields)
+        if errors:   # введённое остаётся в полях
+            schema = self.add_suggested_values_to_schema(schema, user_input)
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
