@@ -22,6 +22,7 @@ import voluptuous as vol
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar, config_validation as cv, device_registry as dr, entity_registry as er, intent
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 
@@ -31,6 +32,10 @@ _LOGGER = logging.getLogger(__name__)
 # инструкции OpenAI). Формы слова — по окончанию + псевдонимы комнаты HA с тем же именем + известные слова ниже.
 EXTRA_WORDS = {"гостиная": ["зал", "зале"]}
 PENDING_S = 30
+SAT_START = 2      # AssistSatelliteEntityFeature.START_CONVERSATION
+SAT_FREE_S = 15    # с, ждать, пока колонка закончит текущую команду
+SAT_GAP_S = 0.3
+SAT_ASK_S = 40
 
 
 def _forms(name: str) -> list[str]:
@@ -77,11 +82,8 @@ def _rooms(hass: HomeAssistant) -> dict[str, list[str]]:
 
 
 def _ask(hass: HomeAssistant) -> str:
-    names = list(_rooms(hass))
-    if not names:
-        return "В какой комнате?"
-    lst = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " или " + names[-1]
-    return f"В какой комнате: {lst}?"
+    return "В какой комнате?"   # 1.9.3: без списка комнат (решено пользователем 31.12)
+
 
 _pending: dict[str, Any] = {}
 _pending_off: list[Any] = []   # что снять, когда вопрос больше не ждёт ответа
@@ -100,7 +102,7 @@ async def _await_answer(hass: HomeAssistant, **p: Any) -> None:
     from homeassistant.helpers import trigger as trg
     from homeassistant.helpers.script import ScriptRunResult
     _forget()
-    _pending.update({**p, "at": time.monotonic()})
+    _pending.update({**p, "at": time.monotonic(), "id": object()})
     if p.get("confirm"):
         answers = {"yes": "(да|да останови|да остановить|останови|остановить)", "no": "(нет|нет не надо|не надо|не останавливай)"}
     else:
@@ -113,6 +115,7 @@ async def _await_answer(hass: HomeAssistant, **p: Any) -> None:
         async def _heard(variables: dict, _context: Any = None) -> Any:
             t = variables.get("trigger") or {}
             text = await _answered(hass, what, str(t.get("sentence") or ""))
+            text = _aloud(hass, t.get("device_id"), text)   # ответ мог привести к новому вопросу («Остановить и искать?»)
             return ScriptRunResult(conversation_response=text, service_response=None, variables={})
         return _heard
 
@@ -125,8 +128,71 @@ async def _await_answer(hass: HomeAssistant, **p: Any) -> None:
             continue
         if off:
             _pending_off.append(off)
-    timer = hass.loop.call_later(PENDING_S, _forget)
+    _arm(hass)
+
+
+def _arm(hass: HomeAssistant, sec: float = PENDING_S) -> None:
+    """Ждать ответа sec секунд с этой минуты."""
+    _pending["at"] = time.monotonic()
+    if old := _pending.pop("timer", None):
+        old.cancel()
+    timer = _pending["timer"] = hass.loop.call_later(sec, _forget)
     _pending_off.append(timer.cancel)
+
+
+def _satellite(hass: HomeAssistant, device_id: str | None) -> str | None:
+    """Колонка (assist_satellite) этого устройства, если умеет сама начать разговор. У телефона и чата её нет."""
+    if not device_id:
+        return None
+    for e in er.async_entries_for_device(er.async_get(hass), device_id):
+        st = hass.states.get(e.entity_id) if e.domain == "assist_satellite" else None
+        if st and st.state not in ("unavailable", "unknown") and int(st.attributes.get("supported_features") or 0) & SAT_START:
+            return e.entity_id
+    return None
+
+
+def _aloud(hass: HomeAssistant, device_id: str | None, text: str) -> str:
+    """1.9.3 (решено пользователем 31.12): вопрос с колонки задаёт сама колонка и сразу слушает ответ — кодового слова не
+    нужно. Возвращает, что сказать обычным ответом: пусто, чтобы вопрос не прозвучал дважды."""
+    qid = _pending.get("id")
+    if not qid or _pending.get("said") or not text.endswith("?"):
+        return text
+    sat = _satellite(hass, device_id)
+    if not sat or not hass.services.has_service("assist_satellite", "start_conversation"):
+        return text
+    _pending["said"] = True
+    _arm(hass, SAT_FREE_S + 2 * SAT_ASK_S)   # пока вопрос звучит, время на ответ не идёт
+    hass.async_create_background_task(_ask_aloud(hass, sat, text, qid), "arctv_question")
+    return ""
+
+
+async def _ask_aloud(hass: HomeAssistant, sat: str, text: str, qid: object) -> None:
+    """Дождаться, пока колонка закончит текущую команду, и задать вопрос. Ответ придёт обычной фразой — её ждёт _await_answer."""
+    async def _call(service: str, data: dict) -> bool:
+        try:
+            async with asyncio.timeout(SAT_ASK_S):
+                await hass.services.async_call("assist_satellite", service, {"entity_id": sat, "preannounce": False, **data},
+                                               blocking=True)
+            return True
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("ArcTV: %s — вопрос не задать (%s): %s: %s", sat, service, type(err).__name__, err)
+            return False
+
+    try:
+        end = time.monotonic() + SAT_FREE_S
+        await asyncio.sleep(SAT_GAP_S)   # обработчик должен успеть вернуть ответ
+        while (st := hass.states.get(sat)) and st.state != "idle" and time.monotonic() < end:
+            await asyncio.sleep(0.1)
+        await asyncio.sleep(SAT_GAP_S)
+        if _pending.get("id") is not qid:   # пока ждали, сказали другую команду
+            return
+        if not st or st.state != "idle":
+            _LOGGER.warning("ArcTV: %s не освободилась, вопрос не задан", sat)
+        elif not await _call("start_conversation", {"start_message": text}) and _pending.get("id") is qid:
+            await _call("announce", {"message": text})   # хотя бы произнести: ответить можно с кодовым словом
+    finally:
+        if _pending.get("id") is qid:
+            _arm(hass)   # время на ответ — с конца вопроса
 
 
 async def _answered(hass: HomeAssistant, what: str, sentence: str) -> str:
@@ -670,7 +736,37 @@ DESCRIBED = re.compile("|".join((
     r".\b(?:акт[её]р|актрис|режисс[её]р)\w*", r"^(?:акт[её]р|актрис|режисс[её]р)\w* .",   # одно слово «Актриса» — название
     r"\b(?:играет|играют|играл[аи]?|снимал(?:ся|ась|ись)|снял(?:ся|ась|ись))\b", r"\bв главн\w+ рол\w+", r"\bс участием\b",
     r"\bне помню\b", r"\bзабыл[аи]?\b", r"\bкак(?:ой|ая|ое|ие|ого|ую|ом|их)[- ]то\b", r"\bпохож\w* на\b", r"^(?:типа|вроде)\b")), re.I)
-TITLE_SEC = 15   # с, предел на ответ вместе с запасным помощником
+# 1.9.3 (решено пользователем 31.12): знания Gemini кончаются январём 2025, поэтому новинки ищем в интернете. Признаки
+# проверяем только внутри описаний: «Новые амазонки» — название. «Под Новый год» — не новинка.
+FRESH = re.compile("|".join((
+    r"\bнов(?:ый|ая|ое|ую|ого|ой|ом)\b(?!\s+(?:год|орлеан|зеланди|йорк|завет))", r"\bновинк\w*", r"\bсвеж(?:ий|ая|ее|ую|его|ей|ем)\b",
+    r"\bнедавн(?:ий|яя|ее|юю|его|ей|ем)\b", r"\bнедавно (?:вышел|вышла|вышло|вышедш\w+|снят\w*)\b", r"\b(?:этого|прошлого) года\b",
+    r"\bв (?:этом|прошлом) году\b")), re.I)
+YEAR_WORDS = {"пят": 2025, "шест": 2026, "седьм": 2027, "восьм": 2028, "девят": 2029}
+WEB_AGENT = "conversation.openai_bez_doma"   # умеет искать в интернете, к дому доступа нет; запросы платные — не больше одного на команду
+TITLE_SEC = 20       # с, на весь поиск названия: через 30 с колонка скажет «Не успела, повторите»
+WEB_SEC = 13         # с, на интернет (замер 31.12: 5–7 с), чтобы осталось время спросить Gemini
+MODEL_SEC = 6
+
+
+def _is_fresh(query: str) -> bool:
+    """В описании сказано, что фильм новый. Год — с 2025 по следующий: «в 2049 году» — это сюжет, а не дата выхода."""
+    if FRESH.search(query):
+        return True
+    years = [int(y) for y in re.findall(r"\b20\d\d\b", query)]
+    years += [YEAR_WORDS[w.lower()] for w in re.findall(r"\bдвадцать (пят|шест|седьм|восьм|девят)\w* год", query, flags=re.I)]
+    return any(2025 <= y <= dt_util.now().year + 1 for y in years)
+
+
+def _clean_title(text: Any) -> str:
+    """Название из ответа модели: без ссылок, сносок, кавычек и года; «нет» и пустое — ""."""
+    t = str(text or "").strip()
+    bare = re.sub(r"\(?\[[^\]]*\]\([^)]*\)\)?", " ", t)
+    t = bare if _plain(bare) else re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", t)   # всё название — ссылка: берём её текст
+    t = re.sub(r"\[\d+\]|【[^】]*】|https?://\S+", " ", t).strip()
+    t = re.sub(r"[\"«»“”„*]", "", t.split("\n")[0]).strip(" .")
+    t = re.sub(r"\s+", " ", re.sub(r"\s*\(\d{4}\)$", "", t)).strip(" .")
+    return "" if _plain(t) in ("", "нет") or len(t) > 100 else t
 
 
 def _plain(text: str) -> str:
@@ -678,22 +774,54 @@ def _plain(text: str) -> str:
 
 
 async def _title_by_story(hass: HomeAssistant, query: str) -> str | None:
-    """Название по описанию; "" — помощник не знает; None — спросить не вышло, искать как сказано."""
-    if not hass.services.has_service("golos_stt", "sprosit"):
+    """Название по описанию; "" — не узнали; None — спросить не вышло, искать как сказано.
+    Новинка — сразу интернет; иначе Gemini, а сказала «нет» — интернет."""
+    end = time.monotonic() + TITLE_SEC
+
+    async def _call(domain: str, service: str, data: dict, sec: float) -> dict | None:
+        sec = min(sec, end - time.monotonic())
+        if sec < 1:
+            return None
+        try:
+            async with asyncio.timeout(sec):
+                return await hass.services.async_call(domain, service, data, blocking=True, return_response=True) or {}
+        except Exception as err:  # noqa: BLE001 — любая беда со службой: идём дальше без неё
+            _LOGGER.warning("ArcTV: название фильма по описанию, %s.%s: %s: %s", domain, service, type(err).__name__, err)
+            return None
+
+    async def _web() -> str | None:
+        """Интернет: название, "" — не нашёл, None — не ответил."""
+        if not hass.states.get(WEB_AGENT) or not hass.services.has_service("conversation", "process"):
+            return None
+        ask = (f"Сегодня {dt_util.now():%d.%m.%Y}. Найди в интернете фильм, мультфильм или сериал по описанию: «{query}». "
+               "Ответь только прокатным названием на русском, без кавычек, года, ссылок и пояснений. Если не уверен, ответь: нет.")
+        got = ((await _call("conversation", "process", {"agent_id": WEB_AGENT, "language": "ru", "text": ask}, WEB_SEC)) or {}).get("response") or {}
+        text = ((got.get("speech") or {}).get("plain") or {}).get("speech")
+        return None if got.get("response_type") == "error" or not str(text or "").strip() else _clean_title(text)
+
+    async def _model(spare: bool) -> dict | None:
+        """Gemini; spare — при её отказе спросить OpenAI (служба сделает это сама)."""
+        if not hass.services.has_service("golos_stt", "sprosit"):
+            return None
+        # без слов про новинку и «каждую деталь» Gemini уверенно называла похожий старый фильм (замер 31.12: 3 из 3)
+        ask = (f"Человек описывает фильм, мультфильм или сериал: «{query}». Это может быть и новинка 2025–{dt_util.now().year} годов, "
+               "которой ты не знаешь. Назови фильм, только если каждая деталь описания точно совпадает с его сюжетом. Если совпадает "
+               "лишь отчасти или это просто похожий фильм, ответь: нет. Ответь только прокатным названием на русском, без кавычек "
+               "и года, или словом: нет.")
+        return await _call("golos_stt", "sprosit", {"vopros": ask, "zhdat": MODEL_SEC, **({"zapasnoi": WEB_AGENT} if spare else {})}, TITLE_SEC)
+
+    if _is_fresh(query):
+        title = await _web()
+        if title is None:   # второй раз OpenAI не спрашиваем
+            title = _clean_title((await _model(False) or {}).get("data"))
+        return title
+    got = await _model(True)
+    if got is None:
         return None
-    ask = (f"Человек описывает фильм, мультфильм или сериал: «{query}». Ответь только прокатным названием на русском, "
-           "без кавычек и года. Если не уверен, ответь: нет.")
-    try:
-        async with asyncio.timeout(TITLE_SEC):
-            got = await hass.services.async_call(
-                "golos_stt", "sprosit", {"vopros": ask, "zhdat": 6, "zapasnoi": "conversation.openai_bez_doma"},
-                blocking=True, return_response=True)
-        text = str((got or {}).get("data") or "").strip()
-    except Exception as err:  # noqa: BLE001 — любая беда со службой: ищем как раньше
-        _LOGGER.warning("ArcTV: название фильма по описанию не узнать: %s: %s", type(err).__name__, err)
-        return None
-    title = re.sub(r"\s*\(\d{4}\)$", "", text.split("\n")[0].strip(" .\"'«»“”„*")).strip(" .\"'«»“”„*")
-    return "" if _plain(title) in ("", "нет") or len(title) > 100 else title
+    title = _clean_title(got.get("data"))
+    if not title and got.get("kto") == "Gemini":
+        title = await _web() or ""
+    return title
 
 
 async def _lampa_search(hass: HomeAssistant, tv: dict, slots: dict) -> str:
@@ -709,7 +837,8 @@ async def _lampa_search(hass: HomeAssistant, tv: dict, slots: dict) -> str:
         return f"{name}: на этом телевизоре Lampa нет, назовите другую комнату"
     story = False
     if not slots.get("force") and DESCRIBED.search(q):   # force — повтор после «Остановить и искать?», название уже известно
-        title = await _title_by_story(hass, q)
+        # «найди новый фильм, где …»: «новый» стоит до слова «фильм» и в запрос не попало
+        title = await _title_by_story(hass, f"новый фильм, {q}" if slots.get("fresh") else q)
         if title == "":
             return "Не поняла, что это за фильм"
         if title and _plain(title) != _plain(q):
@@ -969,7 +1098,10 @@ def _split_query(hass: HomeAssistant, slots: dict, room: str | None) -> tuple[di
 
 async def run(hass: HomeAssistant, intent_obj: intent.Intent, kind: str, room: str | None, slots: dict) -> intent.IntentResponse:
     resp = intent_obj.create_response()
-    resp.async_set_speech(await _run(hass, kind, room, slots))
+    text = await _run(hass, kind, room, slots)
+    if intent_obj.platform == "conversation":   # команду от облачного помощника (Gemini, OpenAI) он озвучит и переспросит сам
+        text = _aloud(hass, intent_obj.device_id, text)
+    resp.async_set_speech(text)
     return resp
 
 
@@ -1050,7 +1182,7 @@ HANDLERS = [
      {"message": cv.string, "all": cv.string, "color": cv.string}),
     ("ArcTVLampa", "lampa", "Запустить приложение Lampa на телевизоре (где оно есть); телевизор выключен — включить", None),
     ("ArcTVLampaSearch", "lampa_search", "Найти фильм или сериал в приложении Lampa на телевизоре: query — название; телевизор и Lampa включатся сами. force = \"yes\" — только если идёт фильм и пользователь подтвердил, что его остановить",
-     {"query": cv.string, "force": cv.string}),
+     {"query": cv.string, "force": cv.string, "fresh": cv.string}),
     ("ArcTVApp", "app", "Запустить приложение на телевизоре (YouTube, Netflix, MEGOGO, Spotify, Plex, SWEET.TV, Киевстар ТВ…): app — название; телевизор выключен — включить. Spotify и Lampa — только если просят на телевизоре (иначе это музыка / свет)",
      {"app": cv.string}),
     ("ArcTVAppClose", "appclose", "Закрыть приложение на телевизоре (YouTube, Netflix, Lampa, «Наталкин кинозал»…), останется эфирное ТВ: app — название, без app — то, что открыто", {"app": cv.string}),
@@ -1275,6 +1407,9 @@ intents:
           - "(в|во|на) {room} (найди|найти|ищи|поищи|отыщи) (в|на) (лампе|лампа|lampa) {arctv_query:query}"
           - "[<please>] (найди|найти|ищи|поищи|отыщи) (в|во|на) {room} (в|на) (лампе|лампа|lampa) {arctv_query:query}"
           - "[<please>] (найди|найти|ищи|поищи|отыщи|поиск) [мне] <what> {arctv_query:query}"
+          - "[<please>] (найди|найти|ищи|поищи|отыщи|поиск) [мне] {arctv_fresh:fresh} <what> {arctv_query:query}"
+          - "(в|во|на) {room} (найди|найти|ищи|поищи|отыщи) [мне] {arctv_fresh:fresh} <what> {arctv_query:query}"
+          - "[<please>] (найди|найти|ищи|поищи|отыщи) (в|во|на) {room} {arctv_fresh:fresh} <what> {arctv_query:query}"
           - "(в|во|на) {room} (найди|найти|ищи|поищи|отыщи) [мне] <what> {arctv_query:query}"
           - "[<please>] (найди|найти|ищи|поищи|отыщи) (в|во|на) {room} <what> {arctv_query:query}"
   ArcTVStart:
@@ -1445,6 +1580,10 @@ lists:
     wildcard: true
   arctv_query:
     wildcard: true
+  arctv_fresh:
+    values:
+      - in: "(новый|новую|нового|новое|свежий|свежую|свежего|свежее|недавний|недавнюю|недавнего|недавнее)"
+        out: "новый"
   arctv_color:
     values:
       - in: "(красное|красным|красный|красного)"
