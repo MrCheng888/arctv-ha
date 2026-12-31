@@ -663,6 +663,39 @@ async def _lampa_ctl(hub: Any, tv_id: str, kind: str, slots: dict) -> str:
     return {"ok": text, "idle": "в Lampa сейчас ничего не идёт"}.get(r, "Lampa не ответила")
 
 
+# 1.9.2 (решено пользователем 31.12): «найди фильм, где мужик живёт в аэропорту» — это описание, а не название: название
+# узнаём у голосового помощника (служба golos_stt.sprosit, отвечает только текстом), его и ищем. Обычные названия не трогаем.
+DESCRIBED = re.compile("|".join((
+    r"\bгде\b", r"^там\b", r"\bтам ещ[её]\b", r"^про\s+\S", r"\bпро то\b", r"\bкотор(?:ый|ая|ое|ые|ого|ой|ому|ым|ом|ую|ых|ыми)\b",
+    r".\b(?:акт[её]р|актрис|режисс[её]р)\w*", r"^(?:акт[её]р|актрис|режисс[её]р)\w* .",   # одно слово «Актриса» — название
+    r"\b(?:играет|играют|играл[аи]?|снимал(?:ся|ась|ись)|снял(?:ся|ась|ись))\b", r"\bв главн\w+ рол\w+", r"\bс участием\b",
+    r"\bне помню\b", r"\bзабыл[аи]?\b", r"\bкак(?:ой|ая|ое|ие|ого|ую|ом|их)[- ]то\b", r"\bпохож\w* на\b", r"^(?:типа|вроде)\b")), re.I)
+TITLE_SEC = 15   # с, предел на ответ вместе с запасным помощником
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[^a-zа-я0-9]+", " ", text.lower().replace("ё", "е")).strip()
+
+
+async def _title_by_story(hass: HomeAssistant, query: str) -> str | None:
+    """Название по описанию; "" — помощник не знает; None — спросить не вышло, искать как сказано."""
+    if not hass.services.has_service("golos_stt", "sprosit"):
+        return None
+    ask = (f"Человек описывает фильм, мультфильм или сериал: «{query}». Ответь только прокатным названием на русском, "
+           "без кавычек и года. Если не уверен, ответь: нет.")
+    try:
+        async with asyncio.timeout(TITLE_SEC):
+            got = await hass.services.async_call(
+                "golos_stt", "sprosit", {"vopros": ask, "zhdat": 6, "zapasnoi": "conversation.openai_bez_doma"},
+                blocking=True, return_response=True)
+        text = str((got or {}).get("data") or "").strip()
+    except Exception as err:  # noqa: BLE001 — любая беда со службой: ищем как раньше
+        _LOGGER.warning("ArcTV: название фильма по описанию не узнать: %s: %s", type(err).__name__, err)
+        return None
+    title = re.sub(r"\s*\(\d{4}\)$", "", text.split("\n")[0].strip(" .\"'«»“”„*")).strip(" .\"'«»“”„*")
+    return "" if _plain(title) in ("", "нет") or len(title) > 100 else title
+
+
 async def _lampa_search(hass: HomeAssistant, tv: dict, slots: dict) -> str:
     """1.3.0 (решено пользователем 26.12): «найди в Лампе …» — включить телевизор и Lampa, если надо, и открыть поиск.
     Идёт фильм — спросить, прерывать ли."""
@@ -674,6 +707,13 @@ async def _lampa_search(hass: HomeAssistant, tv: dict, slots: dict) -> str:
     x = next((x for x in hub._all() if x[1]["id"] == tv["id"]), None) if hub else None
     if not x or not hub.can(tv):
         return f"{name}: на этом телевизоре Lampa нет, назовите другую комнату"
+    story = False
+    if not slots.get("force") and DESCRIBED.search(q):   # force — повтор после «Остановить и искать?», название уже известно
+        title = await _title_by_story(hass, q)
+        if title == "":
+            return "Не поняла, что это за фильм"
+        if title and _plain(title) != _plain(q):
+            q, story = clean_query(title), True
     req = hub.search(*x, q, str(slots.get("force") or "").lower() in ("yes", "true", "1", "да"))
     await hub._wait(req, 5)
     if req.status == "busy":
@@ -681,6 +721,8 @@ async def _lampa_search(hass: HomeAssistant, tv: dict, slots: dict) -> str:
         return f"{name}: идёт фильм. Остановить и искать «{q}»?"
     if req.status in ("turning_on", "opening"):
         return f"{name}: {'включаю телевизор' if req.status == 'turning_on' else 'открываю Lampa'}, ищу «{q}»"
+    if story and req.status == "opened":
+        return f"Ищу фильм «{q}»"
     return {"opened": f"{name}: ищу в Lampa «{q}»", "manual": f"{name}: откройте Lampa пультом и повторите",
             "tv_off": f"{name}: телевизор не включился"}.get(req.status, f"{name}: Lampa не ответила")
 
